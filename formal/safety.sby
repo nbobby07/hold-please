@@ -1,0 +1,13 @@
+[options]
+mode prove
+depth 4
+
+[engines]
+smtbmc boolector
+
+[script]
+read -formal project.v
+prep -top tt_um_nbobby07_hold_please
+
+[files]
+../src/project.v
