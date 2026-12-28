@@ -121,8 +121,9 @@ async def test_buffered_host(dut):
 
     @resume
     async def tick():
-        # Loop MOSI back to MISO on the falling edge.
-        dut.uio_in.value = (int(dut.uio_out.value) & 4) << 1
+        # Each driven pad reads back its own level. Wire MOSI to MISO too.
+        driven = int(dut.uio_out.value) & int(dut.uio_oe.value)
+        dut.uio_in.value = driven | ((driven & 4) << 1)
         await FallingEdge(dut.clk)
 
     @resume

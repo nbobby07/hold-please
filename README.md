@@ -30,15 +30,37 @@ These are simulator results read through the host interface. Cycle zero is the s
 
 In both cases the faulty controller sampled one cycle early. Inspect `build/recorder.csv` to see the complete event sequence. The two CSV files use different time origins. [Recorder interface and limits](docs/info.md#trace-readback)
 
+## Five bytes, one chip select
+
+Running the single-byte SPI program five times gives you five separate transactions. That's a problem if the part on the other end forgets the command as soon as CS goes high.
+
+[spi_burst.hp](examples/spi_burst.hp) keeps CS low for the whole message. The host loads up to 16 bytes, starts the program once and picks up the reply when it's done. Here's the loopback case from [the pin tests](test/test.py). MOSI (pin 2) feeds MISO (pin 3).
+
+```python
+from pathlib import Path
+from tools.hold import Host, assemble
+
+host = Host(write_ui, read_uo, tick)  # supplied by the board or simulator
+program = assemble(Path("examples/spi_burst.hp").read_text())
+message = bytes.fromhex("9f 00 55 aa ff")
+host.run(program, tx=message)
+assert host.read_bytes() == message
+```
+
+One detail matters here. Passing `tx=0x9f` loads the old single-byte shift register. Passing `tx=b"\x9f"` queues one byte for `pull`. Use the second form with the burst program, even for a one-byte transfer.
+
+The clock stays at 1 MHz between bytes. The [last bit](examples/spi_burst.hp) has its own copy of the shift instructions so the chip can save the reply and fetch the next byte before the next rising edge. See [the buffer commands](docs/info.md#byte-buffers) for the exact timing and readback order.
+
 ## Load a program
 
 ```sh
 python tools/hold.py examples/sensor.hp
 python tools/hold.py examples/sensor.hp --bus --drain 3 --stretch 142 --trigger 2
+python tools/hold.py examples/spi_burst.hp --bus --tx-hex "9f 00 55 aa ff"
 ```
 
-The first command prints instruction words. The second prints the seven command and payload bits for each host transaction. Add the request toggle per the [pin handshake](docs/info.md). The [Python Host](tools/hold.py) takes board-specific write, read and clock callbacks. Reset before use and supply external I²C pull-ups. On the example programs, pins 0 and 1 are SCL/SDA or UART TX/RX. SPI uses pins 0 through 3 for CS, SCK, MOSI and MISO.
+The first command prints instruction words. With `--bus`, each line gives the seven command and payload bits for one host transaction. Add the request toggle per the [pin handshake](docs/info.md). The [Python Host](tools/hold.py) takes board-specific write, read and clock callbacks. Reset before use and supply external I²C pull-ups. On the example programs, pins 0 and 1 are SCL/SDA or UART TX/RX. SPI uses pins 0 through 3 for CS, SCK, MOSI and MISO.
 
 The [protocol tests](test/protocols.sv) exercise RTL. The [cocotb tests](test/test.py) also run on the generated gate netlist. Use `cd formal` and `sby -f safety.sby` with SymbiYosys and Boolector to check reset and open-drain safety.
 
-Developed by nbobby07 with OpenAI Codex. Apache-2.0.
+nbobby07 · [Apache-2.0](LICENSE). OpenAI Codex helped write the RTL, firmware, tools, tests and documentation.

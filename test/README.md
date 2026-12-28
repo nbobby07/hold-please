@@ -4,6 +4,8 @@ Run `python tools/check.py --full` from the repository root with Python 3.11 and
 
 For each speed, the I²C bench sweeps both controllers, finds the first error, then replays that setting with a marker trigger. The controller drives pin 2 low for one cycle at the sample. The Python decoder reads the captured nibbles, checks the order of sample, data and clock events, and writes `build/recorder.csv`. It fails if the trace was truncated. The [host interface](../docs/info.md#trace-readback) describes the format.
 
+The SPI burst test sends `00 11 22 ... ff` and receives the inverse pattern. It tries every length from 1 to 16, checks CS throughout the transfer and counts ten chip clocks between SCK edges, including across byte boundaries. A loopback alone would miss a transmitter and receiver that both reversed the bit order.
+
 ## Pin tests on RTL and gates
 
 The [cocotb tests](test.py) exercise reset, stop, RX readback, immediate, marker and pin triggers, consecutive events and overflow. In this directory, with Make and Icarus installed, run
