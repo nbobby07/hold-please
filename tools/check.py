@@ -91,6 +91,11 @@ def check(full, faults_only=False, update=False):
     cases = {name: sensor(name) for name in SCENARIOS}
     cases["corrupt"] = sensor("corrupt", mask=0x85)
     cases["every3"] = sensor("intermittent", every=3)
+    # Scan set 2: press A, break prefix, release A.
+    key = bytes.fromhex("1c f0 1c")
+    payload = bytes(b for code in key for b in (code, 1 - code.bit_count() % 2))
+    cases["ps2"] = dict(program=assemble((ROOT / "examples/ps2_keyboard.hp").read_text()),
+                        drain=3, tx=payload)
     for name, settings in cases.items():
         (build / f"{name}.bus").write_text(
             "".join(f"{cmd << 4 | payload:02x}\n" for cmd, payload in commands(**settings)))

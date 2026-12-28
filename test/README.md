@@ -24,6 +24,8 @@ For each speed, the I²C bench sweeps both controllers, finds the first error, t
 
 The SPI burst test sends `00 11 22 ... ff` and receives the inverse pattern. It tries every length from 1 to 16, checks CS throughout the transfer and counts ten chip clocks between SCK edges, including across byte boundaries. A loopback alone would miss a transmitter and receiver that both reversed the bit order.
 
+The PS/2 receiver checks all 33 falling edges in a key press and release. It checks the initial clock inhibit, open-drain outputs, start and stop bits, odd parity, bit order and 800-cycle half periods inside each frame. At 20 MHz, each half lasts 40 µs and the clock runs at 12.5 kHz. See [device-to-host timing](https://ww1.microchip.com/downloads/en/DeviceDoc/00001860D.pdf#page=61).
+
 ## Pin tests on RTL and gates
 
 The [cocotb tests](test.py) exercise reset, stop, RX readback, immediate, marker and pin triggers, consecutive events and overflow. In this directory, with Make and Icarus installed, run

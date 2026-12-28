@@ -1,0 +1,43 @@
+# Device to host, 12.5 kHz. Pin 0 is clock, pin 1 data. Both open drain.
+# Queue pairs of bytes: scan code, then its odd parity bit.
+frame:
+wait 0 1
+wait 1 1
+delay 999
+pull
+count 8
+
+# Start bit. Data changes in the middle of each clock-high interval.
+drive 1 0
+delay 398
+drive 0 0
+delay 798
+release 0
+delay 398
+
+bits:
+send 1 1
+delay 398
+drive 0 0
+delay 798
+release 0
+delay 397
+repeat bits
+
+# The extra PULL takes one cycle out of the parity setup delay.
+pull
+send 1 1
+delay 397
+drive 0 0
+delay 798
+release 0
+delay 398
+
+# Stop bit and idle.
+release 1
+delay 398
+drive 0 0
+delay 798
+release 0
+more frame
+halt

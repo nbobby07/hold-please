@@ -2,7 +2,7 @@
 
 A programmable chip for reproducing protocol timing bugs, built for the [Jane Street ASIC competition](https://blog.janestreet.com/protocol-emulator-asic-competition/).
 
-The 20 MHz sequencer runs one program at a time. Load a new program to switch between UART, SPI and an I²C target. [Datasheet](docs/info.md) · [Hardware](src/project.v) · [Baseline layout and precheck](https://github.com/nbobby07/hold-please/actions/runs/50232416446)
+The 20 MHz sequencer runs one program at a time. Load a new program to switch between UART, SPI, an I²C target and PS/2 keyboard transmission. [Datasheet](docs/info.md) · [Hardware](src/project.v) · [Baseline layout and precheck](https://github.com/nbobby07/hold-please/actions/runs/50232416446)
 
 ## Explore the waveforms
 
@@ -63,6 +63,20 @@ assert host.read_bytes() == message
 One detail matters here. Passing `tx=0x9f` loads the old single-byte shift register. Passing `tx=b"\x9f"` queues one byte for `pull`. Use the second form with the burst program, even for a one-byte transfer.
 
 The clock stays at 1 MHz between bytes. The [last bit](examples/spi_burst.hp) has its own copy of the shift instructions so the chip can save the reply and fetch the next byte before the next rising edge. See [the buffer commands](docs/info.md#byte-buffers) for the exact timing and readback order.
+
+## Adding a fourth protocol
+
+Could the chip speak another protocol without a change to the hardware? [The PS/2 example](examples/ps2_keyboard.hp) uses 32 of the 64 words on the [same sequencer as the buffered SPI demo](https://github.com/nbobby07/hold-please/tree/6e89b0e/src).
+
+The bench holds the clock low for 120 µs, then releases it. The keyboard sends an A press and release. On each falling edge the receiver samples the data line. It should decode [scan set 2](https://forum.digikey.com/t/ps-2-keyboard-interface-vhdl/12614) bytes `1C F0 1C`.
+
+```sh
+python tools/hold.py examples/ps2_keyboard.hp --bus --drain 3 --tx-hex "1c 00 f0 01 1c 00"
+```
+
+The host queues each scan code followed by its odd parity bit in a separate byte. For example, 0x1C already has three ones, so its parity bit is zero. Eight frames fit in the TX buffer. Firmware generates the start and stop bits and clocks out the data least significant bit first. Pin 0 is clock and pin 1 is data. Both use open drain.
+
+This is a transmit-only bench demo for a passive receiver. It waits for idle before transmitting, assumes the host leaves the bus alone during a frame and doesn't answer keyboard commands. A WAIT that lasts 65,536 clocks trips the watchdog. No physical keyboard port was used.
 
 ## Load a program
 

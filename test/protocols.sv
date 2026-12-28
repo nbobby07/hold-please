@@ -210,7 +210,7 @@ module protocols;
             $fdisplay(captures,"");
         end
     endtask
-    reg i2c_active=0;
+    reg open_drain_active=0;
     // Sample between controller updates. Keep full bus history here,
     // independent of the chip's 32-event recorder.
     integer waves, wave_start;
@@ -230,11 +230,11 @@ module protocols;
         end
     endtask
     always @(negedge clk)
-        if(i2c_active && (oe & data) !== 0) $fatal(1,"active high on I2C");
+        if(open_drain_active && (oe & data) !== 0) $fatal(1,"open-drain pin driven high");
     task automatic address_phase(input integer low, high, input [7:0] address, output reg nack);
         integer i;
         begin
-            i2c_active=1;
+            open_drain_active=1;
             if(wave_name!="" && wave_name!="every3") begin
                 wave_start=cycle;
                 recording=1;
@@ -274,7 +274,7 @@ module protocols;
             tick(high);
             if(bus[1:0] !== 3) $fatal(1,"bus not released after STOP");
             finish_wave();
-            i2c_active=0;
+            open_drain_active=0;
         end
     endtask
 
@@ -366,6 +366,52 @@ module protocols;
         end
     endtask
 
+    task automatic keyboard;
+        integer frame, bit_no, last_rise, fall, start, inhibit;
+        reg [10:0] bits;
+        reg [23:0] codes;
+        begin
+            external_pins[0]=0;
+            open_drain_active=1;
+            arm("ps2");
+            wave_name="";
+            for(inhibit=0;inhibit<2400;inhibit=inhibit+1) begin
+                tick(1);
+                if(oe !== 0 || !status[6]) $fatal(1,"PS/2 ignored host inhibit");
+            end
+            external_pins[0]=1;
+            last_rise=cycle;
+            start=cycle;
+            #1;
+            for(frame=0;frame<3;frame=frame+1) begin
+                for(bit_no=0;bit_no<11;bit_no=bit_no+1) begin
+                    while(bus[0]) begin
+                        tick(1);
+                        if(cycle-last_rise>1600) $fatal(1,"PS/2 clock never fell");
+                    end
+                    fall=cycle;
+                    if(bit_no==0 && fall-last_rise<1000) $fatal(1,"PS/2 idle too short");
+                    if(bit_no!=0 && fall-last_rise!=800) $fatal(1,"PS/2 high time");
+                    bits[bit_no]=bus[1];
+                    while(!bus[0]) begin
+                        tick(1);
+                        if(cycle-fall>800 || bus[1]!==bits[bit_no]) $fatal(1,"PS/2 low phase");
+                    end
+                    if(cycle-fall!=800) $fatal(1,"PS/2 low time");
+                    last_rise=cycle;
+                end
+                if(bits[0]!==0 || bits[10]!==1 || (^bits[9:1])!==1)
+                    $fatal(1,"PS/2 framing or parity error %b",bits);
+                codes[23-frame*8-:8]=bits[8:1];
+            end
+            tick(3);
+            check_done();
+            open_drain_active=0;
+            if(codes!==24'h1cf01c || bus!==8'hff) $fatal(1,"PS/2 reply %h",codes);
+            $display("PS/2 A down/up: %h, %0d cycles",codes,cycle-start);
+        end
+    endtask
+
     task automatic faults(input integer low, high);
         integer attempt;
         reg [7:0] value;
@@ -404,7 +450,7 @@ module protocols;
             if(bus[1:0] !== 3) $fatal(1,"host STOP failed to release SCL");
             tick(high);
             finish_wave();
-            i2c_active=0;
+            open_drain_active=0;
             $display("  stuck: SCL held for 1024 cycles, released by host STOP");
 
             arm("normal");
@@ -494,6 +540,7 @@ module protocols;
         load("spi_burst.hex",0);
         for(idx=1;idx<=16;idx=idx+1) burst(idx);
         $display("SPI mode 0: 1 through 16 bytes under one chip select");
+        keyboard();
         load("sensor.hex",3);
         read_sensor(100,100,0,0,0,8'h90,correct);
         read_sensor(100,100,0,0,0,8'h93,correct);
