@@ -12,6 +12,25 @@ module protocols;
     always @(posedge clk) cycle <= cycle + 1;
     initial #2000000000 $fatal(1,"simulation timeout");
 
+    // Record changes before each rising edge. Keep the peer's contribution
+    // separate so the reference model has to resolve the bus itself.
+    integer replay;
+    wire [41:0] ports = {rst_n,ena,host,external_pins,status,data,oe};
+    reg [41:0] prior_ports;
+    initial begin
+        replay=$fopen("pins.log","w");
+        if(!replay) $fatal(1,"cannot open pins.log");
+    end
+    always @(posedge clk) begin
+        if(cycle==1 || (cycle>1 && ports!==prior_ports))
+            $fdisplay(replay,"%0d %h %h",cycle,ports[41:24],ports[23:0]);
+        prior_ports <= ports;
+    end
+    final begin
+        $fdisplay(replay,"%0d end",cycle);
+        $fclose(replay);
+    end
+
     task automatic tick(input integer n);
         repeat(n) @(negedge clk);
     endtask

@@ -74,6 +74,8 @@ python tools/hold.py examples/spi_burst.hp --bus --tx-hex "9f 00 55 aa ff"
 
 The first command prints instruction words. With `--bus`, each line gives the seven command and payload bits for one host transaction. Add the request toggle per the [pin handshake](docs/info.md). The [Python Host](tools/hold.py) takes board-specific write, read and clock callbacks. Reset before use and supply external I²C pull-ups. On the example programs, pins 0 and 1 are SCL/SDA or UART TX/RX. SPI uses pins 0 through 3 for CS, SCK, MOSI and MISO.
 
-The [protocol tests](test/protocols.sv) exercise RTL. The [cocotb tests](test/test.py) also run on the generated gate netlist. Use `cd formal` and `sby -f safety.sby` with SymbiYosys and Boolector to check reset and open-drain safety.
+Each simulation in `tools/check.py` also runs a [Python interpreter](tools/reference.py) against the same host and peer inputs. It checks status, output data and pin enables on every clock after initial reset. A bad byte tells us a transfer failed. The [pin comparison](test/README.md#pin-by-pin-replay) tells us when the two implementations first disagreed.
+
+The [cocotb tests](test/test.py) also run on the generated gate netlist. Use `cd formal` and `sby -f safety.sby` with SymbiYosys and Boolector to check reset and open-drain safety.
 
 nbobby07 · [Apache-2.0](LICENSE). OpenAI Codex helped write the RTL, firmware, tools, tests and documentation.

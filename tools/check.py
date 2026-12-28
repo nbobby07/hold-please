@@ -6,6 +6,7 @@ import random
 import subprocess
 from faults import SCENARIOS, sensor
 from hold import ROOT, assemble, commands, examples, read_trace
+from reference import compare
 
 
 def check_captures(build):
@@ -101,6 +102,7 @@ def check(full, faults_only=False, update=False):
                     "../src/project.v", "../test/protocols.sv"], cwd=build, check=True)
     option = "+faults-only" if faults_only else f"+N={n}"
     subprocess.run(["vvp", "protocols.vvp", option], cwd=build, check=True)
+    compare(build / "pins.log")
     build_viewer(build, update)
     if not faults_only:
         check_captures(build)

@@ -1,5 +1,15 @@
 # Hold Please verification
 
+## Pin-by-pin replay
+
+Run `python tools/check.py --full`. The bench writes `build/pins.log` just before each rising edge, skipping rows when nothing changes. The first edge initializes the chip. From cycle 1 onward [reference.py](../tools/reference.py) expands every skipped interval and checks all 24 output bits on every clock.
+
+The interpreter gets the host bus and the peer's pin levels. It reconstructs the program from host writes, resolves the bus using its own outputs and waits two cycles for inputs to reach the sequencer. The RTL's internal registers and decoded instructions never enter the model. Both sides see the same program bytes, so the separate protocol assertions still matter. A mistake in the assembler could make both implementations agree on the wrong transfer.
+
+As a sanity check, we temporarily dropped the marker output for one clock during a stretched read. The controller still received 42. The protocol assertions passed, but replay stopped at cycle 3017 with expected `d10001` and observed `c10001`. The three bytes are status, output data and output enables. Only bit 4 of status changed. The test used a scratch copy of the RTL.
+
+Replay covers the SystemVerilog protocol bench. It assumes trace reads happen after the last sample has reached the recorder. It doesn't model propagation delays or analog signal levels.
+
 ### Waveform captures
 
 `python tools/check.py --faults` records pin changes in `build/waves.txt` and checks them against [the bundled captures](../viewer/traces.js). Both bus speeds include a healthy read, five single faults and all 201 reads in the intermittent test. Time starts when the controller begins the address phase. Each transition packs SCL, SDA, the two target drive enables, the program marker and the controller's SCL release signal into bits 0 through 5.
