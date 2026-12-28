@@ -124,7 +124,26 @@ module protocols;
         end
     endtask
 
-    integer log_file;
+    integer log_file, captures;
+    task automatic dump_capture;
+        integer page, entries;
+        begin
+            command(6,2);
+            entries=status[3:0];
+            $fwrite(captures,"%h",status[3:0]);
+            command(6,3);
+            entries=entries+16*status[1:0];
+            if (status[3:2] !== 0 || entries==0) $fatal(1,"capture missing or truncated");
+            $fwrite(captures,"%h",status[3:0]);
+            repeat(entries) begin
+                for(page=4;page<=13;page=page+1) begin
+                    command(6,page);
+                    $fwrite(captures,"%h",status[3:0]);
+                end
+            end
+            $fdisplay(captures,"");
+        end
+    endtask
     reg i2c_active=0;
     always @(negedge clk)
         if(i2c_active && (oe & data) !== 0) $fatal(1,"active high on I2C");
@@ -136,7 +155,7 @@ module protocols;
         reg sampled;
         begin
             word(3,delay_ticks);
-            command(4,0);
+            command(4,trace==2 ? 2 : 0);
             i2c_active=1;
             tick(high);
             external_pins[1]=0;
@@ -176,10 +195,13 @@ module protocols;
                     if(t==sample_at && (broken || rise>=0)) begin
                         result[7]=bus[1];
                         sampled=1;
+                        // A controller debug output on pin 2 identifies its sample.
+                        if(trace==2) external_pins[2]=0;
                     end
-                    if(trace) $fdisplay(log_file,"%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d",low,delay_ticks,broken,t,bus[0],bus[1],status[4],sampled);
+                    if(trace==1) $fdisplay(log_file,"%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d",low,delay_ticks,broken,t,bus[0],bus[1],status[4],sampled);
                     if(t>1000) $fatal(1,"SCL stuck");
                     tick(1);
+                    external_pins[2]=1;
                 end
                 if(!sampled) $fatal(1,"missing sample");
                 for(i=6;i>=0;i=i-1) begin
@@ -207,6 +229,7 @@ module protocols;
             tick(high);
             check_done();
             i2c_active=0;
+            if(trace==2) dump_capture();
         end
     endtask
 
@@ -217,6 +240,8 @@ module protocols;
         if(!$value$plusargs("N=%d",n)) n=5;
         file=$fopen("vectors.hex","r");
         log_file=$fopen("trace.csv","w");
+        captures=$fopen("captures.hex","w");
+        if (!file || !log_file || !captures) $fatal(1,"file open");
         $fdisplay(log_file,"low,delay,broken,t,scl,sda,marker,sampled");
         tick(4);
         rst_n=1;
@@ -267,6 +292,9 @@ module protocols;
                 if(threshold>=0 && early!=170) $fatal(1,"nonmonotonic sweep");
             end
             if(threshold<1) $fatal(1,"did not identify boundary");
+            read_sensor(low,high,threshold,1,2,8'h91,early);
+            read_sensor(low,high,threshold,0,2,8'h91,correct);
+            if(early !== 170 || correct !== 42) $fatal(1,"trace changed behavior");
             $display("I2C %0d kHz: first bad delay %0d ticks. Early 170, corrected 42.",speed ? 400 : 100,threshold);
             repeat(n>=2500 ? 500 : 2) begin
                 read_sensor(low,high,threshold,1,0,8'h91,early);
@@ -275,6 +303,7 @@ module protocols;
             end
         end
         $fclose(log_file);
+        $fclose(captures);
         $fclose(file);
         $display("PROTOCOLS PASS");
         $finish;

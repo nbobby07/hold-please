@@ -21,9 +21,80 @@ module tt_um_nbobby07_hold_please (
     wire [15:0] ins = code[pc[5:0]];
     wire [2:0] pin_id = ins[10:8];
     wire stopping = request && cmd == 5;
-    assign uo_out = {ack, busy, fault, marker, high_page ? rx[7:4] : rx[3:0]};
+    wire starting = request && cmd == 4 && !busy;
+    wire [3:0] page = host[3:0];
+    reg trace_read;
+    reg [3:0] trace_result;
+    wire [3:0] result = high_page ? rx[7:4] : rx[3:0];
+    assign uo_out = {ack, busy, fault, marker, trace_read ? trace_result : result};
     assign uio_out = data & ~drain;
     assign uio_oe = drive & ~(data & drain) & {8{rst_n && ena && busy}};
+
+    // Match the two stages of input synchronization, including the last
+    // samples still in flight at HALT. Never stall the program for capture.
+    reg [9:0] context_meta, context_sync;
+    reg [3:0] trigger_mode;
+    reg [16:0] previous;
+    reg [22:0] elapsed;
+    reg [39:0] events [0:31];
+    reg [5:0] used;
+    reg [5:0] cursor;
+    reg overflow, expired;
+    wire [16:0] snapshot = {context_sync[8:0], pins};
+    wire trigger_hit = trigger_mode == 1 ||
+                       (trigger_mode == 2 && snapshot[16]) ||
+                       (trigger_mode[3] && pins[trigger_mode[2:0]] &&
+                        !previous[{2'b00,trigger_mode[2:0]}]);
+    wire [39:0] selected = cursor < used ? events[cursor[4:0]] : 40'b0;
+
+    always @(posedge clk) begin
+        if (!rst_n || !ena || starting) begin
+            context_meta <= 0;
+            context_sync <= 0;
+            trigger_mode <= (rst_n && ena) ? page : 0;
+            previous <= 0;
+            elapsed <= 0;
+            used <= 0;
+            overflow <= 0;
+            expired <= 0;
+            cursor <= 0;
+            trace_read <= 0;
+            trace_result <= 0;
+        end else begin
+            context_meta <= {busy, marker, uio_oe};
+            context_sync <= context_meta;
+            previous <= snapshot;
+            if (context_sync[9] && trigger_mode != 0 && !overflow && !expired) begin
+                if (used != 0 || trigger_hit) begin
+                    if (used == 0 || snapshot != previous) begin
+                        if (used == 32) overflow <= 1;
+                        else begin
+                            events[used[4:0]] <= {snapshot[16], elapsed, snapshot[15:0]};
+                            used <= used + 1'b1;
+                        end
+                    end
+                    if (&elapsed) expired <= 1;
+                    else elapsed <= elapsed + 1'b1;
+                end
+            end
+
+            if (request && cmd == 6) begin
+                trace_read <= page >= 2;
+                case (page)
+                    2: begin
+                        cursor <= 0;
+                        trace_result <= used[3:0];
+                    end
+                    3: trace_result <= {expired, overflow, used[5:4]};
+                    4,5,6,7,8,9,10,11,12,13: begin
+                        trace_result <= selected[(page-4)*4 +: 4];
+                        if (page == 13 && cursor < used) cursor <= cursor + 1'b1;
+                    end
+                    default: trace_result <= 0;
+                endcase
+            end
+        end
+    end
 
     always @(posedge clk) begin
         if (!rst_n || !ena) begin
@@ -148,7 +219,11 @@ module tt_um_nbobby07_hold_please (
         if (!$initstate && !$past(rst_n && ena)) begin
             assert (!busy && !fault && length == 0);
             assert (uio_oe == 0);
+            assert (used == 0 && !trace_read);
         end
+    always @(posedge clk)
+        if (!$initstate && $past(used == 32 && rst_n && ena && !starting))
+            assert (used == 32);
 `endif
 endmodule
 `default_nettype wire

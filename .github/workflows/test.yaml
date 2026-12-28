@@ -48,3 +48,4 @@ jobs:
             test/results.xml
             test/output/*
             build/trace.csv
+            build/recorder.csv

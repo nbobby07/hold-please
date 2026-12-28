@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import re
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 OPS = "halt drive release wait delay stretch send sample load count repeat jne jump mark".split()
@@ -90,22 +91,44 @@ def examples():
         yield f"spi_{mode}", spi(mode)
 
 
-def transfer(command, value):
+def transfer(command, value, payload=0):
     """Four staging nibbles, followed by the operation on that word."""
     if not 0 <= value <= 65535:
         raise ValueError("word out of range")
-    return [(0, value >> s & 15) for s in (12, 8, 4, 0)] + [(command, 0)]
+    return [(0, value >> s & 15) for s in (12, 8, 4, 0)] + [(command, payload)]
 
 
-def commands(program, drain=0, stretch=0, tx=0):
+def commands(program, drain=0, stretch=0, tx=0, trigger=0):
     if not (0 <= drain <= 255 and 0 <= tx <= 255 and 1 <= len(program) <= 64):
         raise ValueError("bad pin mask, byte or program length")
+    if trigger not in (0, 1, 2, *range(8, 16)):
+        raise ValueError("invalid trigger")
     yield 2, 0
     yield from transfer(7, drain)
     for word in program:
         yield from transfer(1, word)
     yield from transfer(3, stretch)
-    yield from transfer(4, tx)
+    yield from transfer(4, tx, trigger)
+
+
+class Event(NamedTuple):
+    cycle: int
+    pins: int
+    enables: int
+    marker: int
+
+
+def read_trace(read_page):
+    """Read a stopped capture through command 6, including truncation flags."""
+    header = read_page(2) | read_page(3) << 4
+    count = header & 63
+    if count > 32:
+        raise ValueError("invalid trace length")
+    events = []
+    for _ in range(count):
+        raw = sum(read_page(i+4) << (4*i) for i in range(10))
+        events.append(Event(raw >> 16 & 0x7fffff, raw & 255, raw >> 8 & 255, raw >> 39))
+    return events, bool(header & 64), bool(header & 128)
 
 
 class Host:
@@ -115,6 +138,8 @@ class Host:
         self.toggle = 0
 
     def send(self, cmd, payload=0):
+        if not (0 <= cmd < 8 and 0 <= payload < 16):
+            raise ValueError("invalid command or nibble")
         bus = cmd << 4 | payload
         self.write(self.toggle | bus)
         self.tick()
@@ -146,13 +171,18 @@ class Host:
         self.send(5)
         raise TimeoutError("program stopped by host")
 
+    def trace(self):
+        if self.read() & 64:
+            raise RuntimeError("wait for capture to finish")
+        return read_trace(lambda page: self.send(6, page) & 15)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("file", type=Path, nargs="?")
     parser.add_argument("--generate", action="store_true")
     parser.add_argument("--bus", action="store_true", help="emit command and payload bytes")
-    for name in ("stretch", "drain", "tx"):
+    for name in ("stretch", "drain", "tx", "trigger"):
         parser.add_argument("--" + name, type=lambda s: int(s, 0), default=0)
     args = parser.parse_args()
     if args.generate:
@@ -161,7 +191,7 @@ if __name__ == "__main__":
     if args.file:
         program = assemble(args.file.read_text())
         if args.bus:
-            for cmd, nibble in commands(program, args.drain, args.stretch, args.tx):
+            for cmd, nibble in commands(program, args.drain, args.stretch, args.tx, args.trigger):
                 print(f"{cmd << 4 | nibble:02x}")
         else:
             for instruction in program:

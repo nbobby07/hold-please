@@ -1,8 +1,35 @@
 """Run a black-box Verilog regression on the assembled example programs."""
 import argparse
+import csv
 import random
 import subprocess
-from hold import ROOT, assemble, examples
+from hold import ROOT, assemble, examples, read_trace
+
+
+def check_captures(build):
+    runs = [(speed, reader) for speed in (100, 400) for reader in ("early", "corrected")]
+    with (build / "recorder.csv").open("w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(["kHz", "reader", "cycle", "SCL", "SDA", "sample", "marker", "enables"])
+        for (speed, reader), line in zip(runs, (build / "captures.hex").read_text().splitlines(), strict=True):
+            nibbles = iter(line)
+            events, overflow, expired = read_trace(lambda _: int(next(nibbles), 16))
+            assert not (overflow or expired) and next(nibbles, None) is None
+            assert events[0].cycle == 0 and events[0].marker == 1
+            assert all(a.cycle < b.cycle for a, b in zip(events, events[1:]))
+            for e in events:
+                out.writerow([speed, reader, e.cycle, e.pins & 1, e.pins >> 1 & 1,
+                              int(not (e.pins & 4)), e.marker, e.enables])
+            sample, = (e for e in events if not e.pins & 4)
+            valid = next(e for e in events if not e.pins & 2)
+            rise = next(e for e in events if e.pins & 1)
+            assert valid.enables == 3 and rise.enables == 2
+            if reader == "early":
+                assert sample.cycle + 1 == valid.cycle and sample.pins & 3 == 2
+            else:
+                assert sample.cycle > rise.cycle and sample.pins & 3 == 1
+            print(f"{speed} kHz {reader}: sample {sample.cycle}, "
+                  f"SDA valid {valid.cycle}, SCL rise {rise.cycle} (cycles after marker)")
 
 
 def check(full):
@@ -21,6 +48,7 @@ def check(full):
     subprocess.run(["iverilog", "-g2012", "-s", "protocols", "-o", "protocols.vvp",
                     "../src/project.v", "../test/protocols.sv"], cwd=build, check=True)
     subprocess.run(["vvp", "protocols.vvp", f"+N={n}"], cwd=build, check=True)
+    check_captures(build)
 
 
 if __name__ == "__main__":
