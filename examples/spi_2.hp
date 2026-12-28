@@ -1,0 +1,19 @@
+# 1 MHz mode 2. CS, SCK, MOSI, MISO on pins 0..3.
+drive 0 1
+drive 1 1
+drive 0 0
+count 8
+delay 8
+bits:
+send 2 0
+delay 6
+drive 1 0
+delay 2
+sample 3 0
+delay 4
+drive 1 1
+repeat bits
+delay 9
+drive 0 1
+delay 9
+halt

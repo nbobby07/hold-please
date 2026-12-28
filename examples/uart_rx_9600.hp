@@ -1,0 +1,10 @@
+# 8N1 receive on pin 1. Start with an idle line.
+count 8
+wait 1 0
+delay 3122
+bits:
+sample 1 1
+delay 2080
+repeat bits
+wait 1 1
+halt

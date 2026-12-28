@@ -1,0 +1,42 @@
+# One-byte I2C temperature read at 0x48. Arm on an idle bus.
+# SCL = pin 0, SDA = pin 1, open-drain mask = 3.
+wait 0 1
+wait 1 0
+wait 0 0
+count 8
+address:
+wait 0 1
+sample 1 0
+wait 0 0
+repeat address
+load 0x91
+jne done
+
+# Acknowledge the address. Take over SCL during the ninth low-to-low cycle.
+drive 1 0
+wait 0 1
+wait 0 0
+drive 0 0
+release 1
+load 42
+mark 1
+stretch
+send 1 0
+delay 6
+release 0
+mark 0
+wait 0 1
+wait 0 0
+
+# Clock out the remaining seven bits and leave SDA free for the NACK.
+count 7
+body:
+send 1 0
+wait 0 1
+wait 0 0
+repeat body
+release 1
+wait 0 1
+wait 0 0
+done:
+halt

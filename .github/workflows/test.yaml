@@ -25,6 +25,7 @@ jobs:
 
       - name: Run tests
         run: |
+          python tools/check.py --full
           cd test
           make clean
           make
@@ -46,3 +47,4 @@ jobs:
             test/tb.fst
             test/results.xml
             test/output/*
+            build/trace.csv

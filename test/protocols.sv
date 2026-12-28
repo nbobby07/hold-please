@@ -1,0 +1,282 @@
+// Bus-functional tests. This bench uses only the same pins a board would see.
+`timescale 1ns/1ps
+module protocols;
+    reg clk=0, rst_n=0, ena=1;
+    reg [7:0] host=0, external_pins=255;
+    wire [7:0] status, data, oe;
+    // Push-pull inputs come from the peer, I2C lines are wired AND with pull-ups.
+    wire [7:0] bus = external_pins & (data | ~oe);
+    tt_um_nbobby07_hold_please chip(host,status,bus,data,oe,ena,clk,rst_n);
+    always #25 clk = ~clk;
+    integer cycle=0;
+    always @(posedge clk) cycle <= cycle + 1;
+    initial #2000000000 $fatal(1,"simulation timeout");
+
+    task automatic tick(input integer n);
+        repeat(n) @(negedge clk);
+    endtask
+    task automatic command(input [2:0] op, input [3:0] payload);
+        begin
+            host[6:0]={op,payload};
+            tick(2);
+            host[7]=~host[7];
+            tick(3);
+            if(status[7] !== host[7]) $fatal(1,"ACK failure");
+        end
+    endtask
+    task automatic word(input [2:0] op, input [15:0] value);
+        begin
+            command(0,value[15:12]); command(0,value[11:8]);
+            command(0,value[7:4]); command(0,value[3:0]); command(op,0);
+        end
+    endtask
+    task automatic load(input string path, input [7:0] mask);
+        integer file, rc;
+        reg [15:0] instruction;
+        begin
+            command(2,0);
+            word(7,mask);
+            file=$fopen(path,"r");
+            if(!file) $fatal(1,"cannot open %s",path);
+            rc=$fscanf(file,"%h",instruction);
+            while(rc == 1) begin
+                word(1,instruction);
+                rc=$fscanf(file,"%h",instruction);
+            end
+            $fclose(file);
+            if(status[6:5] !== 0) $fatal(1,"load failed");
+        end
+    endtask
+    task automatic check_done;
+        if(status[6:5] !== 0 || oe !== 0) $fatal(1,"did not halt cleanly %h %h",status,oe);
+    endtask
+    task automatic check_rx(input [7:0] expected);
+        reg [7:0] actual;
+        begin
+            check_done();
+            command(6,0);
+            actual[3:0]=status[3:0];
+            command(6,1);
+            actual[7:4]=status[3:0];
+            if(actual !== expected) $fatal(1,"RX %h expected %h",actual,expected);
+        end
+    endtask
+
+    task automatic uart_tx(input [7:0] value, input integer period);
+        integer i;
+        reg [9:0] frame;
+        begin
+            word(4,value);
+            tick(3);
+            frame={1'b1,value,1'b0};
+            for(i=0;i<10;i=i+1) begin
+                if (oe !== 1 || data[0] !== frame[i]) $fatal(1,"TX bit %d",i);
+                tick(period-1);
+                if (oe !== 1 || data[0] !== frame[i]) $fatal(1,"TX duration %d",i);
+                tick(1);
+            end
+            tick(2);
+            check_done();
+        end
+    endtask
+    task automatic uart_rx(input [7:0] value, input integer period);
+        integer i;
+        begin
+            command(4,0);
+            tick(5);
+            external_pins[1]=0;
+            tick(period);
+            for(i=0;i<8;i=i+1) begin
+                external_pins[1]=value[i];
+                tick(period);
+            end
+            external_pins[1]=1;
+            tick(period);
+            check_rx(value);
+        end
+    endtask
+
+    task automatic spi(input integer mode, input [7:0] mosi, input [7:0] miso);
+        integer i, last_edge;
+        reg idle;
+        begin
+            idle=mode[1];
+            word(4,mosi);
+            tick(3);
+            if (oe[3:0] !== 3 || bus[0] !== 0 || bus[1] !== idle) $fatal(1,"SPI idle or CS");
+            for(i=7;i>=0;i=i-1) begin
+                if(!mode[0]) external_pins[3]=miso[i];
+                while(bus[1] == idle) tick(1);
+                if(i!=7 && cycle-last_edge!=10) $fatal(1,"SPI idle half");
+                last_edge=cycle;
+                if(mode[0]) external_pins[3]=miso[i];
+                else if((oe[2] !== 1 || bus[2] !== mosi[i])) $fatal(1,"SPI lead %d",i);
+                while(bus[1] != idle) tick(1);
+                if(cycle-last_edge!=10 || bus[0] !== 0) $fatal(1,"SPI active half or CS");
+                last_edge=cycle;
+                if(mode[0] && (oe[2] !== 1 || bus[2] !== mosi[i])) $fatal(1,"SPI trail %d",i);
+            end
+            tick(21);
+            if(bus[0] !== 1) $fatal(1,"SPI select");
+            tick(21);
+            external_pins=255;
+            check_rx(miso);
+        end
+    endtask
+
+    integer log_file;
+    reg i2c_active=0;
+    always @(negedge clk)
+        if(i2c_active && (oe & data) !== 0) $fatal(1,"active high on I2C");
+    // Bit-banged controller. Only the defective version samples SDA on a
+    // predicted edge. Both finish each clock on the real bus before proceeding.
+    task automatic read_sensor(input integer low, high, delay_ticks, broken, trace,
+                               input [7:0] address, output [7:0] result);
+        integer i, t, origin, rise, sample_at;
+        reg sampled;
+        begin
+            word(3,delay_ticks);
+            command(4,0);
+            i2c_active=1;
+            tick(high);
+            external_pins[1]=0;
+            tick(high);
+            for(i=7;i>=0;i=i-1) begin
+                external_pins[0]=0;
+                tick(7);
+                external_pins[1]=address[i];
+                tick(low-7);
+                external_pins[0]=1;
+                tick(high);
+            end
+            external_pins[0]=0;
+            tick(7);
+            external_pins[1]=1;
+            tick(low-7);
+            external_pins[0]=1;
+            tick(high);
+            if(bus[1] !== (address != 8'h91)) $fatal(1,"wrong ACK for %h",address);
+            external_pins[0]=0;
+            result=0;
+            if(address == 8'h91) begin
+                origin=cycle;
+                tick(low);
+                external_pins[0]=1;
+                #1;
+                rise=-1;
+                sample_at=low+high/2;
+                sampled=0;
+                // Record the SCL release and actual sampling instant.
+                while(rise<0 || cycle-origin < rise+high) begin
+                    t=cycle-origin;
+                    if(bus[0] && rise<0) begin
+                        rise=t;
+                        if(!broken) sample_at=rise+high/2;
+                    end
+                    if(t==sample_at && (broken || rise>=0)) begin
+                        result[7]=bus[1];
+                        sampled=1;
+                    end
+                    if(trace) $fdisplay(log_file,"%0d,%0d,%0d,%0d,%0d,%0d,%0d,%0d",low,delay_ticks,broken,t,bus[0],bus[1],status[4],sampled);
+                    if(t>1000) $fatal(1,"SCL stuck");
+                    tick(1);
+                end
+                if(!sampled) $fatal(1,"missing sample");
+                for(i=6;i>=0;i=i-1) begin
+                    external_pins[0]=0;
+                    tick(low);
+                    external_pins[0]=1;
+                    tick(high/2);
+                    if(bus[0] !== 1) $fatal(1,"unexpected stretch");
+                    result[i]=bus[1];
+                    tick(high-high/2);
+                end
+                external_pins[0]=0;
+                tick(low);
+                external_pins[0]=1;
+                tick(high);
+                if(bus[1] !== 1) $fatal(1,"NACK collision");
+                external_pins[0]=0;
+            end
+            tick(7);
+            external_pins[1]=0;
+            tick(low-7);
+            external_pins[0]=1;
+            tick(high);
+            external_pins[1]=1;
+            tick(high);
+            check_done();
+            i2c_active=0;
+        end
+    endtask
+
+    integer file, idx, n, speed, mode, period, low, high, d, threshold, rc;
+    reg [7:0] a,b,early,correct;
+    reg [39:0] hello="HELLO";
+    initial begin
+        if(!$value$plusargs("N=%d",n)) n=5;
+        file=$fopen("vectors.hex","r");
+        log_file=$fopen("trace.csv","w");
+        $fdisplay(log_file,"low,delay,broken,t,scl,sda,marker,sampled");
+        tick(4);
+        rst_n=1;
+        // Reject illegal opcode, out of range fetch, full program and stuck WAIT.
+        word(1,16'hf000); command(4,0); tick(2);
+        if(status[6:5] !== 1) $fatal(1,"illegal opcode");
+        command(2,0); word(1,16'hc001); command(4,0); tick(3);
+        if(status[6:5] !== 1) $fatal(1,"fetch");
+        command(2,0); repeat(65) word(1,0);
+        if(status[6:5] !== 1) $fatal(1,"overflow");
+        command(2,0); word(1,16'h3000); command(4,0); tick(65536);
+        if(status[6:5] !== 1 || oe !== 0) $fatal(1,"watchdog");
+        for(speed=0;speed<2;speed=speed+1) begin
+            period=speed ? 174 : 2083;
+            if(speed) load("uart_tx_115200.hex",0);
+            else load("uart_tx_9600.hex",0);
+            for(idx=4;idx>=0;idx=idx-1) uart_tx(hello[8*idx+:8],period);
+            $display("UART TX HELLO (%0d ticks per bit)",period);
+            load(speed ? "uart_rx_115200.hex" : "uart_rx_9600.hex",0);
+            repeat(8) begin
+                rc=$fscanf(file,"%h %h",a,b);
+                if(rc!=2) $fatal(1,"vectors exhausted");
+                uart_rx(a,period);
+            end
+        end
+        for(mode=0;mode<4;mode=mode+1) begin
+            load($sformatf("spi_%0d.hex",mode),0);
+            repeat(n) begin
+                rc=$fscanf(file,"%h %h",a,b);
+                if(rc!=2) $fatal(1,"vectors exhausted");
+                spi(mode,a,b);
+            end
+            $display("SPI mode %0d: %0d duplex transfers",mode,n);
+        end
+
+        load("sensor.hex",3);
+        read_sensor(100,100,0,0,0,8'h90,correct);
+        read_sensor(100,100,0,0,0,8'h93,correct);
+        for(speed=0;speed<2;speed=speed+1) begin
+            low=speed ? 28 : 100;
+            high=speed ? 22 : 100;
+            threshold=-1;
+            for(d=0;d<=180;d=d+1) begin
+                read_sensor(low,high,d,1,1,8'h91,early);
+                read_sensor(low,high,d,0,1,8'h91,correct);
+                if(correct !== 42 || (early !== 42 && early !== 170)) $fatal(1,"sensor %d %d",early,correct);
+                if(early!=42 && threshold<0) threshold=d;
+                if(threshold>=0 && early!=170) $fatal(1,"nonmonotonic sweep");
+            end
+            if(threshold<1) $fatal(1,"did not identify boundary");
+            $display("I2C %0d kHz: first bad delay %0d ticks. Early 170, corrected 42.",speed ? 400 : 100,threshold);
+            repeat(n>=2500 ? 500 : 2) begin
+                read_sensor(low,high,threshold,1,0,8'h91,early);
+                read_sensor(low,high,threshold,0,0,8'h91,correct);
+                if(early !== 170 || correct !== 42) $fatal(1,"replay");
+            end
+        end
+        $fclose(log_file);
+        $fclose(file);
+        $display("PROTOCOLS PASS");
+        $finish;
+    end
+endmodule

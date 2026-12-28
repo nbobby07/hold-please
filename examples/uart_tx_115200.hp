@@ -1,0 +1,12 @@
+# 8N1 on pin 0. RUN provides the byte.
+drive 0 1
+count 8
+drive 0 0
+delay 172
+bits:
+send 0 1
+delay 171
+repeat bits
+drive 0 1
+delay 173
+halt

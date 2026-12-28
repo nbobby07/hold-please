@@ -1,0 +1,170 @@
+"""Assembler, example firmware generator and four-bit host transport."""
+import argparse
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+OPS = "halt drive release wait delay stretch send sample load count repeat jne jump mark".split()
+FIELDS = ["", "pb", "p", "pb", "d", "", "pb", "pb", "v", "v", "a", "a", "a", "b"]
+WIDTH = dict(p=3, b=1, d=12, v=8, a=6)
+
+
+def assemble(source):
+    labels, lines = {}, []
+    for n, raw in enumerate(source.splitlines(), 1):
+        line = raw.partition("#")[0].strip()
+        if not line:
+            continue
+        if line.endswith(":"):
+            name = line[:-1]
+            if not re.fullmatch(r"[A-Za-z_]\w*", name) or name in labels:
+                raise ValueError(f"line {n}: invalid or duplicate label {name}")
+            labels[name] = len(lines)
+        else:
+            lines.append((n, line))
+    if not 1 <= len(lines) <= 64:
+        raise ValueError("expected 1 to 64 instructions")
+    result = []
+    for n, line in lines:
+        name, *args = line.split()
+        if name not in OPS or len(args) != len(FIELDS[OPS.index(name)]):
+            raise ValueError(f"line {n}: bad instruction or operand count: {line}")
+        op = OPS.index(name)
+        word = op << 12
+        for field, arg in zip(FIELDS[op], args):
+            try:
+                value = labels[arg] if field == "a" and arg in labels else int(arg, 0)
+            except ValueError as e:
+                raise ValueError(f"line {n}: unknown operand {arg}") from e
+            if not 0 <= value < 1 << WIDTH[field] or (field == "a" and value >= len(lines)):
+                raise ValueError(f"line {n}: out of range: {arg}")
+            word |= value << (8 if field == "p" else 0)
+        result.append(word)
+    return result
+
+
+def uart(baud, receive=False):
+    period = round(20_000_000 / baud)
+    if receive:
+        return f"""# 8N1 receive on pin 1. Start with an idle line.
+count 8
+wait 1 0
+delay {period + period // 2 - 2}
+bits:
+sample 1 1
+delay {period - 3}
+repeat bits
+wait 1 1
+halt"""
+    return f"""# 8N1 on pin 0. RUN provides the byte.
+drive 0 1
+count 8
+drive 0 0
+delay {period - 2}
+bits:
+send 0 1
+delay {period - 3}
+repeat bits
+drive 0 1
+delay {period - 1}
+halt"""
+
+
+def spi(mode):
+    idle = mode >> 1
+    lead, trail = f"drive 1 {1-idle}", f"drive 1 {idle}"
+    phase = ([f"{lead}", "send 2 0", "delay 7", trail, "delay 1", "sample 3 0", "delay 4"]
+             if mode & 1 else
+             ["send 2 0", "delay 6", lead, "delay 2", "sample 3 0", "delay 4", trail])
+    lines = [f"# 1 MHz mode {mode}. CS, SCK, MOSI, MISO on pins 0..3.",
+             "drive 0 1", trail, "drive 0 0", "count 8", "delay 8", "bits:",
+             *phase, "repeat bits", "delay 9", "drive 0 1", "delay 9", "halt"]
+    return "\n".join(lines)
+
+
+def examples():
+    for baud in (9600, 115200):
+        for direction in ("tx", "rx"):
+            yield f"uart_{direction}_{baud}", uart(baud, direction == "rx")
+    for mode in range(4):
+        yield f"spi_{mode}", spi(mode)
+
+
+def transfer(command, value):
+    """Four staging nibbles, followed by the operation on that word."""
+    if not 0 <= value <= 65535:
+        raise ValueError("word out of range")
+    return [(0, value >> s & 15) for s in (12, 8, 4, 0)] + [(command, 0)]
+
+
+def commands(program, drain=0, stretch=0, tx=0):
+    if not (0 <= drain <= 255 and 0 <= tx <= 255 and 1 <= len(program) <= 64):
+        raise ValueError("bad pin mask, byte or program length")
+    yield 2, 0
+    yield from transfer(7, drain)
+    for word in program:
+        yield from transfer(1, word)
+    yield from transfer(3, stretch)
+    yield from transfer(4, tx)
+
+
+class Host:
+    """Supply callbacks write_ui(byte), read_uo() and tick() after board reset."""
+    def __init__(self, write_ui, read_uo, tick):
+        self.write, self.read, self.tick = write_ui, read_uo, tick
+        self.toggle = 0
+
+    def send(self, cmd, payload=0):
+        bus = cmd << 4 | payload
+        self.write(self.toggle | bus)
+        self.tick()
+        self.tick()
+        self.toggle ^= 128
+        self.write(self.toggle | bus)
+        for _ in range(32):
+            self.tick()
+            status = self.read()
+            if status & 128 == self.toggle:
+                return status
+        raise TimeoutError("host command not acknowledged")
+
+    def run(self, program, **settings):
+        if self.read() & 64:
+            raise RuntimeError("still running")
+        for cmd in commands(program, **settings):
+            if self.send(*cmd) & 32:
+                raise RuntimeError("load failed")
+
+    def result(self, limit=100000):
+        for _ in range(limit):
+            status = self.read()
+            if not status & 64:
+                if status & 32:
+                    raise RuntimeError("sequencer fault")
+                return (self.send(6, 0) & 15) | ((self.send(6, 1) & 15) << 4)
+            self.tick()
+        self.send(5)
+        raise TimeoutError("program stopped by host")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("file", type=Path, nargs="?")
+    parser.add_argument("--generate", action="store_true")
+    parser.add_argument("--bus", action="store_true", help="emit command and payload bytes")
+    for name in ("stretch", "drain", "tx"):
+        parser.add_argument("--" + name, type=lambda s: int(s, 0), default=0)
+    args = parser.parse_args()
+    if args.generate:
+        for name, source in examples():
+            (ROOT / "examples" / f"{name}.hp").write_text(source + "\n", newline="\n")
+    if args.file:
+        program = assemble(args.file.read_text())
+        if args.bus:
+            for cmd, nibble in commands(program, args.drain, args.stretch, args.tx):
+                print(f"{cmd << 4 | nibble:02x}")
+        else:
+            for instruction in program:
+                print(f"{instruction:04x}")
+    elif not args.generate:
+        parser.error("provide a .hp program or --generate")

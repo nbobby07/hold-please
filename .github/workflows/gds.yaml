@@ -2,6 +2,8 @@ name: gds
 
 on:
   push:
+    branches: ["**"]
+    paths: ["src/**", "info.yaml", "test/test.py", "test/tb.v", "test/Makefile", "test/requirements.txt", ".github/workflows/gds.yaml"]
   workflow_dispatch:
 
 jobs:
@@ -38,6 +40,7 @@ jobs:
         uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
 
   viewer:
+    if: github.ref == 'refs/heads/main'
     needs: gds
     runs-on: ubuntu-26.04
     permissions:
