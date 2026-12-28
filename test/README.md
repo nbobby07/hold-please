@@ -1,24 +1,19 @@
-# Sample testbench for a Tiny Tapeout project
+# Hold Please verification
 
-This is a sample testbench for a Tiny Tapeout project. It uses [cocotb](https://docs.cocotb.org/en/stable/) to drive the DUT and check the outputs.
-See below to get started or for more information, check the [website](https://tinytapeout.com/hdl/testing/).
+Run `python tools/check.py --full` from the repository root with Python 3.11 and Icarus Verilog installed. This assembles each example and runs [protocols.sv](protocols.sv) against the RTL. The bench uses only the public pins. It also checks illegal instructions, bad jumps, program overflow, a stuck wait, wrong addresses and writes to the read-only sensor.
 
-## Setting up
+For each speed, the I²C bench sweeps both controllers, finds the first error, then replays that setting with a marker trigger. The controller drives pin 2 low for one cycle at the sample. The Python decoder reads the captured nibbles, checks the order of sample, data and clock events, and writes `build/recorder.csv`. It fails if the trace was truncated. The [host interface](../docs/info.md#trace-readback) describes the format.
 
-1. Edit [Makefile](Makefile) and modify `PROJECT_SOURCES` to point to your Verilog files.
-2. Edit [tb.v](tb.v) and replace `tt_um_example` with your module name.
+## Pin tests on RTL and gates
 
-## How to run
-
-To run the RTL simulation:
+The [cocotb tests](test.py) exercise reset, stop, RX readback, immediate, marker and pin triggers, consecutive events and overflow. In this directory, with Make and Icarus installed, run
 
 ```sh
+python -m pip install -r requirements.txt
 make -B
 ```
 
-To run gatelevel simulation, first harden your project and copy `../runs/wokwi/results/final/verilog/gl/{your_module_name}.v` to `gate_level_netlist.v`.
-
-Then run:
+The Tiny Tapeout GDS workflow repeats these tests against the gate netlist. For a local run, set `PDK_ROOT` to the installed CMOS5L PDK parent directory, copy the generated unpowered Verilog netlist from the matching submission to `gate_level_netlist.v` and run
 
 ```sh
 make -B GATES=yes
