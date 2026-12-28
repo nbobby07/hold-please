@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1340" height="518" viewBox="0 0 1340 518" role="img" aria-labelledby="title desc">
+<title id="title">The first data bit on a delayed 100 kHz read</title>
+<desc id="desc">Two runs aligned to the firmware marker. The early reader samples 1 at cycle 143. SDA becomes 0 at 144. SCL rises at 152. The corrected reader samples 0 at 202.</desc>
+<style>
+ text{font:21px "Segoe UI",Arial,sans-serif;fill:#eaf2f3}
+ .mono{font:18px Consolas,monospace;fill:#a6b7c5}
+ .wave{fill:none;stroke-width:3;stroke-linejoin:round}
+ .em{font-size:23px;font-weight:650}
+</style>
+<rect width="1340" height="518" fill="#151d23" rx="14"/>
+<text class="mono" x="40" y="43">I²C / 100 kHz     ·     TWO READS ALIGNED AT MARK 1     ·     50 ns PER CYCLE</text>
+<g stroke="#34424c" fill="none">
+<path d="M220 134V438M380 134V438M540 134V438M700 134V438M860 134V438M1020 134V438M1180 134V438"/>
+<path d="M24 205H1280M24 288H1280M24 371H1280"/>
+</g>
+<rect x="268" y="128" width="16" height="309" fill="#ff8945" opacity=".22"/>
+<path d="M268 122V441" stroke="#ff9771" stroke-width="2" stroke-dasharray="5 4"/>
+<path d="M1212 122V441" stroke="#9cdac2" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="268" y="100" text-anchor="middle" class="em" style="fill:#ff9771">143 · reads 1</text>
+<text x="1212" y="100" text-anchor="middle" class="em" style="fill:#9ceac4">202 · reads 0</text>
+<text x="40" y="170">SDA</text>
+<text x="40" y="254">SCL</text>
+<text x="40" y="337">Early sample</text>
+<text x="40" y="420">Fixed sample</text>
+<path class="wave" stroke="#70e4b9" d="M220 139H284V183H1280"/>
+<path class="wave" stroke="#72d0fb" d="M220 266H412V222H1280"/>
+<path class="wave" stroke="#ff9771" d="M220 349H268V305H284V349H1280"/>
+<path class="wave" stroke="#9ceac4" d="M220 432H1212V388H1228V432H1280"/>
+<circle cx="268" cy="139" r="6" fill="#ff9771"/>
+<circle cx="1212" cy="183" r="6" fill="#9ceac4"/>
+<text x="300" y="160" style="fill:#70e4b9">144 · data ready</text>
+<text x="428" y="254" style="fill:#72d0fb">152 · clock rises</text>
+<g text-anchor="middle">
+<text class="mono" x="220" y="477">140</text><text class="mono" x="380" y="477">150</text>
+<text class="mono" x="540" y="477">160</text><text class="mono" x="700" y="477">170</text>
+<text class="mono" x="860" y="477">180</text><text class="mono" x="1020" y="477">190</text>
+<text class="mono" x="1180" y="477">200</text>
+</g>
+<text class="mono" x="40" y="477">Cycles</text>
+</svg>

@@ -1,12 +1,16 @@
 # Hold Please
 
-A programmable chip for reproducing protocol timing bugs, built for the [Jane Street ASIC competition](https://blog.janestreet.com/protocol-emulator-asic-competition/).
+How can a sensor send 42 and a controller read 170? In our I²C demo the controller samples the first bit 50 ns too early. Hold Please can repeat the failure on demand and show when the emulated sensor released the clock.
 
-The 20 MHz sequencer runs one program at a time. Load a new program to switch between UART, SPI, an I²C target and PS/2 keyboard transmission. [Datasheet](docs/info.md) · [Hardware](src/project.v) · [Baseline layout and precheck](https://github.com/nbobby07/hold-please/actions/runs/50232416446)
+We built this open-source chip for the [Jane Street ASIC competition](https://blog.janestreet.com/protocol-emulator-asic-competition/). The 20 MHz sequencer runs one program at a time. Load a different program to switch between UART, SPI, an I²C target and PS/2 keyboard transmission.
+
+[Watch the 71-second demo](demo/hold-please.mp4) · [Architecture and instructions](docs/architecture.md) · [Verification report](docs/verification.md) · [Tiny Tapeout build](https://github.com/nbobby07/hold-please/actions/runs/52195136129)
+
+![The host loads programs and payloads. The sequencer controls eight pins while a separate recorder captures transitions.](docs/architecture.svg)
 
 ## Explore the waveforms
 
-Open [viewer/index.html](viewer/index.html) in a browser from a local checkout. The captures ship with the viewer. No server or simulator is needed to look around.
+Open [viewer/index.html](viewer/index.html) in a browser from a local checkout. The captures ship with the viewer. No server or simulator is needed to look around. The [RTL](src/project.v), [assembler](tools/hold.py), [programs](examples/) and [pin reference](docs/info.md) are all in this repository.
 
 Try **Setup violation → Focus event**. The data line falls one 50 ns cycle before the clock rises. Step through with the arrow keys, or click a timestamp below the plot. **Healthy overlay** draws a normal read at the same bus speed in dashed lines.
 
@@ -42,6 +46,8 @@ These are simulator results read through the host interface. Cycle zero is the s
 | 400 kHz | 31 | 32 | 33 | 41 | 52 |
 
 In both cases the faulty controller sampled one cycle early. Inspect `build/recorder.csv` to see the complete event sequence. The two CSV files use different time origins. [Recorder interface and limits](docs/info.md#trace-readback)
+
+![First-bit timing at 100 kHz. The controller sampled at cycle 143 and data became valid at cycle 144.](docs/first-bit.svg)
 
 ## Five bytes, one chip select
 

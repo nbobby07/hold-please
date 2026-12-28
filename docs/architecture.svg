@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1340" height="556" viewBox="0 0 1340 556" role="img" aria-labelledby="title desc">
+<title id="title">Hold Please signal paths</title>
+<desc id="desc">A host writes instructions and payload bytes to a sequencer with eight pins. An independent recorder samples the pins, enables and marker, then returns events to the host.</desc>
+<defs>
+  <style>
+    text {font-family:"Segoe UI",Arial,sans-serif;fill:#eaf2f3;font-size:22px}
+    .label {font:18px Consolas,monospace;fill:#acbfca}
+    .small {font-size:19px;fill:#bcd0dc}
+    .title {font-weight:650;font-size:25px}
+    .box {fill:#1e2a33;stroke:#465965;stroke-width:1.6}
+    .flow {fill:none;stroke:#73cff9;stroke-width:2.5;marker-end:url(#tip)}
+    .return {fill:none;stroke:#ffab68;stroke-width:2.5;marker-end:url(#back)}
+  </style>
+  <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path fill="#73cff9" d="M0 0L10 5L0 10Z"/></marker>
+  <marker id="back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path fill="#ffab68" d="M0 0L10 5L0 10Z"/></marker>
+</defs>
+<rect width="1340" height="556" fill="#151d23" rx="14"/>
+<text class="label" x="42" y="46">HOST SIDE</text>
+<path d="M293 22V475" stroke="#61717c" stroke-dasharray="5 7"/>
+<text class="label" x="338" y="46">ON CHIP   /   20 MHz</text>
+<text class="label" x="1295" y="46" text-anchor="end">50 ns per cycle</text>
+<rect class="box" x="40" y="147" width="209" height="240" rx="10"/>
+<text class="title" x="62" y="191">Host port</text>
+<text class="small" x="62" y="234">4-bit payload</text>
+<text class="small" x="62" y="266">3-bit command</text>
+<text class="small" x="62" y="298">Request toggle</text>
+<text class="label" x="62" y="353">UI / UO</text>
+<rect class="box" x="340" y="83" width="260" height="141" rx="10"/>
+<text class="title" x="364" y="124">Program store</text>
+<text class="small" x="364" y="162">64 × 16-bit words</text>
+<text class="small" x="364" y="193">Writable while idle</text>
+<rect class="box" x="340" y="306" width="260" height="143" rx="10"/>
+<text class="title" x="364" y="349">Byte buffers</text>
+<text class="small" x="364" y="387">16 bytes out</text>
+<text class="small" x="364" y="418">16 bytes in</text>
+<rect x="686" y="83" width="286" height="366" rx="10" stroke="#73cff9" fill="#192d39" stroke-width="2"/>
+<text class="title" x="713" y="130">Sequencer</text>
+<text class="small" x="713" y="174">Fetch and branch</text>
+<text class="small" x="713" y="209">8-bit loop counter</text>
+<text class="small" x="713" y="244">TX / RX shift registers</text>
+<path d="M713 273H946" stroke="#47616e"/>
+<text class="small" x="713" y="313">Cycle delay</text>
+<text class="small" x="713" y="348">Pin wait and timeout</text>
+<text class="small" x="713" y="383">Program marker</text>
+<rect class="box" x="1058" y="83" width="242" height="141" rx="10"/>
+<text class="title" x="1081" y="124">8 digital pins</text>
+<text class="small" x="1081" y="162">Drive or release</text>
+<text class="small" x="1081" y="193">Two-stage input sync</text>
+<rect x="1058" y="306" width="242" height="143" rx="10" stroke="#ffab68" fill="#322922" stroke-width="2"/>
+<text class="title" x="1081" y="349">Recorder</text>
+<text class="small" x="1081" y="387">32 × 40-bit events</text>
+<text class="small" x="1081" y="418">23-bit timestamp</text>
+<path class="flow" d="M249 181H269V153H339"/>
+<path class="flow" d="M249 329H269V377H339" marker-start="url(#tip)"/>
+<path class="flow" d="M600 153H685"/>
+<path class="flow" d="M600 377H685" marker-start="url(#tip)"/>
+<path class="flow" d="M972 153H1057" marker-start="url(#tip)"/>
+<path class="flow" d="M249 263H685"/>
+<text class="label" x="359" y="255">run / stop / delay</text>
+<path class="return" d="M1179 224V305"/>
+<text class="small" x="1166" y="271" text-anchor="end">Pins + enables</text>
+<path class="return" d="M972 377H1057"/>
+<path class="return" d="M1179 449V503H145V388"/>
+<text class="label" x="660" y="534" text-anchor="middle" style="fill:#ffab68">Trace readback through host command 6</text>
+</svg>
