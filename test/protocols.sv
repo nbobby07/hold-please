@@ -96,31 +96,78 @@ module protocols;
         end
     endtask
 
-    task automatic spi(input integer mode, input [7:0] mosi, input [7:0] miso);
-        integer i, last_edge;
+    integer last_edge;
+    task automatic spi_byte(input integer mode, input [7:0] mosi, miso, input bit first);
+        integer i;
         reg idle;
         begin
             idle=mode[1];
-            word(4,mosi);
-            tick(3);
-            if (oe[3:0] !== 3 || bus[0] !== 0 || bus[1] !== idle) $fatal(1,"SPI idle or CS");
             for(i=7;i>=0;i=i-1) begin
                 if(!mode[0]) external_pins[3]=miso[i];
-                while(bus[1] == idle) tick(1);
-                if(i!=7 && cycle-last_edge!=10) $fatal(1,"SPI idle half");
+                while(bus[1] == idle) begin
+                    tick(1);
+                    if(bus[0] !== 0 || oe[1:0] !== 3) $fatal(1,"SPI deselected early");
+                end
+                if((!first || i!=7) && cycle-last_edge!=10) $fatal(1,"SPI idle half");
                 last_edge=cycle;
                 if(mode[0]) external_pins[3]=miso[i];
                 else if((oe[2] !== 1 || bus[2] !== mosi[i])) $fatal(1,"SPI lead %d",i);
-                while(bus[1] != idle) tick(1);
+                while(bus[1] != idle) begin
+                    tick(1);
+                    if(bus[0] !== 0 || oe[1:0] !== 3) $fatal(1,"SPI deselected early");
+                end
                 if(cycle-last_edge!=10 || bus[0] !== 0) $fatal(1,"SPI active half or CS");
                 last_edge=cycle;
                 if(mode[0] && (oe[2] !== 1 || bus[2] !== mosi[i])) $fatal(1,"SPI trail %d",i);
             end
+        end
+    endtask
+
+    task automatic spi(input integer mode, input [7:0] mosi, miso);
+        begin
+            word(4,mosi);
+            tick(3);
+            if (oe[3:0] !== 3 || bus[0] !== 0 || bus[1] !== mode[1]) $fatal(1,"SPI idle or CS");
+            spi_byte(mode,mosi,miso,1);
             tick(21);
             if(bus[0] !== 1) $fatal(1,"SPI select");
             tick(21);
             external_pins=255;
             check_rx(miso);
+        end
+    endtask
+
+    task automatic burst(input integer size);
+        integer i;
+        reg [7:0] actual;
+        begin
+            command(2,1);
+            for(i=0;i<size;i=i+1) begin
+                command(0,i);
+                command(0,i);
+                command(7,1);
+            end
+            command(4,1);
+            tick(3);
+            for(i=0;i<size;i=i+1) spi_byte(0,i*17,255-i*17,i==0);
+            external_pins=255;
+            tick(24);
+            check_done();
+            for(i=0;i<size;i=i+1) begin
+                command(7,2);
+                actual[3:0]=status[3:0];
+                command(7,3);
+                actual[7:4]=status[3:0];
+                if(actual !== size-i) $fatal(1,"RX length");
+                command(6,14);
+                actual[3:0]=status[3:0];
+                command(6,15);
+                actual[7:4]=status[3:0];
+                if(actual !== 255-i*17) $fatal(1,"RX byte %d",i);
+            end
+            command(6,15);
+            if(status[3:0] !== 0) $fatal(1,"RX overread");
+            check_rx(255-(size-1)*17);
         end
     endtask
 
@@ -277,6 +324,9 @@ module protocols;
             $display("SPI mode %0d: %0d duplex transfers",mode,n);
         end
 
+        load("spi_burst.hex",0);
+        for(idx=1;idx<=16;idx=idx+1) burst(idx);
+        $display("SPI mode 0: 1 through 16 bytes under one chip select");
         load("sensor.hex",3);
         read_sensor(100,100,0,0,0,8'h90,correct);
         read_sensor(100,100,0,0,0,8'h93,correct);

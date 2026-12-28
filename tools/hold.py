@@ -5,8 +5,14 @@ import re
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
-OPS = "halt drive release wait delay stretch send sample load count repeat jne jump mark".split()
-FIELDS = ["", "pb", "p", "pb", "d", "", "pb", "pb", "v", "v", "a", "a", "a", "b"]
+OPS = {
+    "halt": (0x0000, ""), "drive": (0x1000, "pb"), "release": (0x2000, "p"),
+    "wait": (0x3000, "pb"), "delay": (0x4000, "d"), "stretch": (0x5000, ""),
+    "send": (0x6000, "pb"), "sample": (0x7000, "pb"), "load": (0x8000, "v"),
+    "count": (0x9000, "v"), "repeat": (0xa000, "a"), "jne": (0xb000, "a"),
+    "jump": (0xc000, "a"), "mark": (0xd000, "b"), "pull": (0xe000, ""),
+    "push": (0xe100, ""), "more": (0xe200, "a"),
+}
 WIDTH = dict(p=3, b=1, d=12, v=8, a=6)
 
 
@@ -28,11 +34,10 @@ def assemble(source):
     result = []
     for n, line in lines:
         name, *args = line.split()
-        if name not in OPS or len(args) != len(FIELDS[OPS.index(name)]):
+        if name not in OPS or len(args) != len(OPS[name][1]):
             raise ValueError(f"line {n}: bad instruction or operand count: {line}")
-        op = OPS.index(name)
-        word = op << 12
-        for field, arg in zip(FIELDS[op], args):
+        word, fields = OPS[name]
+        for field, arg in zip(fields, args):
             try:
                 value = labels[arg] if field == "a" and arg in labels else int(arg, 0)
             except ValueError as e:
@@ -99,7 +104,13 @@ def transfer(command, value, payload=0):
 
 
 def commands(program, drain=0, stretch=0, tx=0, trigger=0):
-    if not (0 <= drain <= 255 and 0 <= tx <= 255 and 1 <= len(program) <= 64):
+    buffered = isinstance(tx, (bytes, bytearray))
+    if buffered:
+        if not 1 <= len(tx) <= 16:
+            raise ValueError("TX buffer takes 1 to 16 bytes")
+    elif not isinstance(tx, int) or not 0 <= tx <= 255:
+        raise ValueError("tx must be a byte or a bytes object")
+    if not (0 <= drain <= 255 and 1 <= len(program) <= 64):
         raise ValueError("bad pin mask, byte or program length")
     if trigger not in (0, 1, 2, *range(8, 16)):
         raise ValueError("invalid trigger")
@@ -108,6 +119,12 @@ def commands(program, drain=0, stretch=0, tx=0, trigger=0):
     for word in program:
         yield from transfer(1, word)
     yield from transfer(3, stretch)
+    if buffered:
+        for value in tx:
+            yield (0, value >> 4)
+            yield (0, value & 15)
+            yield (7, 1)
+        tx = 0
     yield from transfer(4, tx, trigger)
 
 
@@ -156,20 +173,34 @@ class Host:
     def run(self, program, **settings):
         if self.read() & 64:
             raise RuntimeError("still running")
-        for cmd in commands(program, **settings):
+        # Reject bad input before clearing the program already on the device.
+        for cmd in list(commands(program, **settings)):
             if self.send(*cmd) & 32:
                 raise RuntimeError("load failed")
 
-    def result(self, limit=100000):
+    def _wait(self, limit):
         for _ in range(limit):
             status = self.read()
             if not status & 64:
                 if status & 32:
                     raise RuntimeError("sequencer fault")
-                return (self.send(6, 0) & 15) | ((self.send(6, 1) & 15) << 4)
+                return
             self.tick()
         self.send(5)
         raise TimeoutError("program stopped by host")
+
+    def result(self, limit=100000):
+        self._wait(limit)
+        return (self.send(6, 0) & 15) | ((self.send(6, 1) & 15) << 4)
+
+    def read_bytes(self, limit=100000):
+        """Wait for HALT, then drain the bytes saved by PUSH in program order."""
+        self._wait(limit)
+        size = (self.send(7, 2) & 15) | ((self.send(7, 3) & 15) << 4)
+        if size > 16:
+            raise ValueError("invalid RX length")
+        return bytes((self.send(6, 14) & 15) | ((self.send(6, 15) & 15) << 4)
+                     for _ in range(size))
 
     def trace(self):
         if self.read() & 64:
@@ -182,7 +213,10 @@ if __name__ == "__main__":
     parser.add_argument("file", type=Path, nargs="?")
     parser.add_argument("--generate", action="store_true")
     parser.add_argument("--bus", action="store_true", help="emit command and payload bytes")
-    for name in ("stretch", "drain", "tx", "trigger"):
+    tx = parser.add_mutually_exclusive_group()
+    tx.add_argument("--tx", type=lambda s: int(s, 0), default=0)
+    tx.add_argument("--tx-hex", dest="tx", type=bytes.fromhex, help="1 to 16 bytes for PULL")
+    for name in ("stretch", "drain", "trigger"):
         parser.add_argument("--" + name, type=lambda s: int(s, 0), default=0)
     args = parser.parse_args()
     if args.generate:
@@ -191,7 +225,11 @@ if __name__ == "__main__":
     if args.file:
         program = assemble(args.file.read_text())
         if args.bus:
-            for cmd, nibble in commands(program, args.drain, args.stretch, args.tx, args.trigger):
+            try:
+                stream = list(commands(program, args.drain, args.stretch, args.tx, args.trigger))
+            except ValueError as error:
+                parser.error(str(error))
+            for cmd, nibble in stream:
                 print(f"{cmd << 4 | nibble:02x}")
         else:
             for instruction in program:

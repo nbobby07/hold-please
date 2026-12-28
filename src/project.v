@@ -15,6 +15,12 @@ module tt_um_nbobby07_hold_please (
     reg [15:0] code [0:63];
     reg [6:0] length, pc;
     reg [7:0] data, drive, drain, tx, rx, count;
+    // The host fills TX before RUN and drains RX after HALT.
+    reg [7:0] tx_buf [0:15];
+    reg [7:0] rx_buf [0:15];
+    reg [4:0] tx_len, tx_pos, rx_len, rx_pos;
+    wire [4:0] unread = rx_len - rx_pos;
+    wire [7:0] head = rx_buf[rx_pos[3:0]];
 
     wire request = host[7] != ack;
     wire [2:0] cmd = host[6:4];
@@ -23,10 +29,10 @@ module tt_um_nbobby07_hold_please (
     wire stopping = request && cmd == 5;
     wire starting = request && cmd == 4 && !busy;
     wire [3:0] page = host[3:0];
-    reg trace_read;
-    reg [3:0] trace_result;
+    reg page_read;
+    reg [3:0] page_result;
     wire [3:0] result = high_page ? rx[7:4] : rx[3:0];
-    assign uo_out = {ack, busy, fault, marker, trace_read ? trace_result : result};
+    assign uo_out = {ack, busy, fault, marker, page_read ? page_result : result};
     assign uio_out = data & ~drain;
     assign uio_oe = drive & ~(data & drain) & {8{rst_n && ena && busy}};
 
@@ -58,8 +64,8 @@ module tt_um_nbobby07_hold_please (
             overflow <= 0;
             expired <= 0;
             cursor <= 0;
-            trace_read <= 0;
-            trace_result <= 0;
+            page_read <= 0;
+            page_result <= 0;
         end else begin
             context_meta <= {busy, marker, uio_oe};
             context_sync <= context_meta;
@@ -78,19 +84,24 @@ module tt_um_nbobby07_hold_please (
                 end
             end
 
-            if (request && cmd == 6) begin
-                trace_read <= page >= 2;
+            if (request && !busy && cmd == 7 && (page == 2 || page == 3)) begin
+                page_read <= 1;
+                page_result <= page[0] ? {3'b0, unread[4]} : unread[3:0];
+            end else if (request && cmd == 6) begin
+                page_read <= page >= 2;
                 case (page)
                     2: begin
                         cursor <= 0;
-                        trace_result <= used[3:0];
+                        page_result <= used[3:0];
                     end
-                    3: trace_result <= {expired, overflow, used[5:4]};
+                    3: page_result <= {expired, overflow, used[5:4]};
                     4,5,6,7,8,9,10,11,12,13: begin
-                        trace_result <= selected[(page-4)*4 +: 4];
+                        page_result <= selected[(page-4)*4 +: 4];
                         if (page == 13 && cursor < used) cursor <= cursor + 1'b1;
                     end
-                    default: trace_result <= 0;
+                    14,15: page_result <= (!busy && unread != 0) ?
+                                          (page[0] ? head[7:4] : head[3:0]) : 0;
+                    default: page_result <= 0;
                 endcase
             end
         end
@@ -118,6 +129,10 @@ module tt_um_nbobby07_hold_please (
             drain <= 0;
             tx <= 0;
             rx <= 0;
+            tx_len <= 0;
+            tx_pos <= 0;
+            rx_len <= 0;
+            rx_pos <= 0;
             count <= 0;
         end else begin
             meta <= ui_in;
@@ -136,7 +151,11 @@ module tt_um_nbobby07_hold_please (
                             length <= length + 1'b1;
                         end else fault <= 1;
                         2: begin
-                            length <= 0;
+                            if (page != 1) length <= 0;
+                            tx_len <= 0;
+                            tx_pos <= 0;
+                            rx_len <= 0;
+                            rx_pos <= 0;
                             fault <= 0;
                         end
                         3: stretch <= staging;
@@ -152,8 +171,19 @@ module tt_um_nbobby07_hold_please (
                             count <= 0;
                             tx <= staging[7:0];
                             rx <= 0;
+                            tx_pos <= 0;
+                            rx_len <= 0;
+                            rx_pos <= 0;
                         end
-                        7: drain <= staging[7:0];
+                        6: if (page == 15 && unread != 0) rx_pos <= rx_pos + 1'b1;
+                        7: case (page)
+                            0: drain <= staging[7:0];
+                            1: if (tx_len < 16) begin
+                                tx_buf[tx_len[3:0]] <= staging[7:0];
+                                tx_len <= tx_len + 1'b1;
+                            end else fault <= 1;
+                            default: ;
+                        endcase
                         default: ;
                     endcase
                 end
@@ -200,6 +230,20 @@ module tt_um_nbobby07_hold_please (
                         11: if (tx != rx) pc <= {1'b0, ins[5:0]};
                         12: pc <= {1'b0, ins[5:0]};
                         13: marker <= ins[0];
+                        14: begin
+                            if (ins == 16'he000 && tx_pos < tx_len) begin
+                                tx <= tx_buf[tx_pos[3:0]];
+                                tx_pos <= tx_pos + 1'b1;
+                            end else if (ins == 16'he100 && rx_len < 16) begin
+                                rx_buf[rx_len[3:0]] <= rx;
+                                rx_len <= rx_len + 1'b1;
+                            end else if ((ins & 16'hffc0) == 16'he200) begin
+                                if (tx_pos < tx_len) pc <= {1'b0, ins[5:0]};
+                            end else begin
+                                fault <= 1;
+                                busy <= 0;
+                            end
+                        end
                         default: begin
                             fault <= 1;
                             busy <= 0;
@@ -219,8 +263,17 @@ module tt_um_nbobby07_hold_please (
         if (!$initstate && !$past(rst_n && ena)) begin
             assert (!busy && !fault && length == 0);
             assert (uio_oe == 0);
-            assert (used == 0 && !trace_read);
+            assert (used == 0 && !page_read);
+            assert (tx_len == 0 && rx_len == 0);
         end
+    reg past_reset = 0;
+    always @(posedge clk) begin
+        if (!rst_n || !ena) past_reset <= 1;
+        if (past_reset) begin
+            assert (tx_pos <= tx_len && tx_len <= 16);
+            assert (rx_pos <= rx_len && rx_len <= 16);
+        end
+    end
     always @(posedge clk)
         if (!$initstate && $past(used == 32 && rst_n && ena && !starting))
             assert (used == 32);
