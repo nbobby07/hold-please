@@ -4,7 +4,9 @@ How can a sensor send 42 and a controller read 170? In our I²C demo the control
 
 We built this open-source chip for the [Jane Street ASIC competition](https://blog.janestreet.com/protocol-emulator-asic-competition/). The 20 MHz sequencer runs one program at a time. Load a different program to switch between UART, SPI, an I²C target and PS/2 keyboard transmission.
 
-[Watch the 71-second demo](demo/hold-please.mp4) · [Architecture and instructions](docs/architecture.md) · [Verification report](docs/verification.md) · [Tiny Tapeout build](https://github.com/nbobby07/hold-please/actions/runs/52195136129)
+[Watch the 71-second demo](demo/hold-please.mp4) · [Four-page overview](demo/Hold-Please.pdf) · [Architecture and instructions](docs/architecture.md) · [Verification report](docs/verification.md)
+
+The [CMOS5L build](https://github.com/nbobby07/hold-please/actions/runs/52195136129) passed GDS generation, both gate tests and all ten Tiny Tapeout prechecks. The examples below use simulation data.
 
 ![The host loads programs and payloads. The sequencer controls eight pins while a separate recorder captures transitions.](docs/architecture.svg)
 

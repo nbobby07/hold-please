@@ -48,7 +48,7 @@ The [Tiny Tapeout workflow](https://github.com/nbobby07/hold-please/actions/runs
 | Final routing DRC errors | 0 |
 | LVS errors | 0 |
 
-Values come from `synthesis-stats.txt`, `metrics.csv` and `pdk.json` in the workflow's `tt_submission` artifact. Check the [shuttle precheck job](https://github.com/nbobby07/hold-please/actions/runs/52195136129/job/161429600847) separately. The layout numbers describe tool results. We have no measurements from fabricated silicon.
+Values come from `synthesis-stats.txt`, `metrics.csv` and `pdk.json` in the workflow's `tt_submission` artifact. All ten [shuttle prechecks](https://github.com/nbobby07/hold-please/actions/runs/52195136129/job/161429600847) passed, including KLayout SG13CMOS5L DRC. The layout numbers describe tool results. We have no measurements from fabricated silicon.
 
 ## Reproduce it
 
