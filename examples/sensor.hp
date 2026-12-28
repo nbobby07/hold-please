@@ -13,16 +13,21 @@ load 0x91
 jne done
 
 # Acknowledge the address. Take over SCL during the ninth low-to-low cycle.
+ack:
 drive 1 0
 wait 0 1
 wait 0 0
 drive 0 0
 release 1
+reply:
 load 42
+prepare:
 mark 1
 stretch
 send 1 0
+setup:
 delay 6
+clock:
 release 0
 mark 0
 wait 0 1

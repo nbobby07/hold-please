@@ -194,15 +194,9 @@ module protocols;
     reg i2c_active=0;
     always @(negedge clk)
         if(i2c_active && (oe & data) !== 0) $fatal(1,"active high on I2C");
-    // Bit-banged controller. Only the defective version samples SDA on a
-    // predicted edge. Both finish each clock on the real bus before proceeding.
-    task automatic read_sensor(input integer low, high, delay_ticks, broken, trace,
-                               input [7:0] address, output [7:0] result);
-        integer i, t, origin, rise, sample_at;
-        reg sampled;
+    task automatic address_phase(input integer low, high, input [7:0] address, output reg nack);
+        integer i;
         begin
-            word(3,delay_ticks);
-            command(4,trace==2 ? 2 : 0);
             i2c_active=1;
             tick(high);
             external_pins[1]=0;
@@ -221,10 +215,39 @@ module protocols;
             tick(low-7);
             external_pins[0]=1;
             tick(high);
-            if(bus[1] !== (address != 8'h91)) $fatal(1,"wrong ACK for %h",address);
+            if(bus[0] !== 1) $fatal(1,"clock low during ACK");
+            nack=bus[1];
             external_pins[0]=0;
+        end
+    endtask
+
+    task automatic stop_bus(input integer low, high);
+        begin
+            tick(7);
+            external_pins[1]=0;
+            tick(low-7);
+            external_pins[0]=1;
+            tick(high);
+            external_pins[1]=1;
+            tick(high);
+            if(bus[1:0] !== 3) $fatal(1,"bus not released after STOP");
+            i2c_active=0;
+        end
+    endtask
+
+    // Only the defective reader samples on a predicted clock edge.
+    integer scl_rise, first_zero;
+    task automatic transaction(input integer low, high, delay_ticks, broken, trace,
+                               input [7:0] address, input bit expect_nack, output [7:0] result);
+        integer i, t, origin, rise, sample_at;
+        reg sampled, nack;
+        begin
+            address_phase(low,high,address,nack);
+            if(nack !== expect_nack) $fatal(1,"wrong ACK for %h, NACK=%b",address,nack);
             result=0;
-            if(address == 8'h91) begin
+            scl_rise=-1;
+            first_zero=-1;
+            if(!nack) begin
                 origin=cycle;
                 tick(low);
                 external_pins[0]=1;
@@ -235,6 +258,7 @@ module protocols;
                 // Record the SCL release and actual sampling instant.
                 while(rise<0 || cycle-origin < rise+high) begin
                     t=cycle-origin;
+                    if(!bus[1] && first_zero<0) first_zero=t;
                     if(bus[0] && rise<0) begin
                         rise=t;
                         if(!broken) sample_at=rise+high/2;
@@ -251,6 +275,7 @@ module protocols;
                     external_pins[2]=1;
                 end
                 if(!sampled) $fatal(1,"missing sample");
+                scl_rise=rise;
                 for(i=6;i>=0;i=i-1) begin
                     external_pins[0]=0;
                     tick(low);
@@ -267,16 +292,103 @@ module protocols;
                 if(bus[1] !== 1) $fatal(1,"NACK collision");
                 external_pins[0]=0;
             end
-            tick(7);
-            external_pins[1]=0;
-            tick(low-7);
-            external_pins[0]=1;
-            tick(high);
-            external_pins[1]=1;
-            tick(high);
+            stop_bus(low,high);
+        end
+    endtask
+
+    task automatic read_sensor(input integer low, high, delay_ticks, broken, trace,
+                               input [7:0] address, output [7:0] result);
+        begin
+            word(3,delay_ticks);
+            command(4,trace==2 ? 2 : 0);
+            transaction(low,high,delay_ticks,broken,trace,address,address!=8'h91,result);
             check_done();
-            i2c_active=0;
             if(trace==2) dump_capture();
+        end
+    endtask
+
+    task automatic arm(input string name);
+        integer stream;
+        reg [6:0] op;
+        begin
+            stream=$fopen({name,".bus"},"r");
+            if(!stream) $fatal(1,"no command stream for %s",name);
+            while($fscanf(stream,"%h",op)==1) begin
+                command(op[6:4],op[3:0]);
+                if(status[5] !== 0) $fatal(1,"load failed for %s",name);
+            end
+            $fclose(stream);
+            if(status[6] !== 1) $fatal(1,"not running: %s",name);
+        end
+    endtask
+
+    task automatic faults(input integer low, high);
+        integer attempt;
+        reg [7:0] value;
+        reg nack;
+        begin
+            $display("I2C fault tests at %0d kHz",20000/(low+high));
+            arm("delay");
+            transaction(low,high,0,0,0,8'h91,0,value);
+            check_done();
+            if(value !== 42 || scl_rise!=159 || scl_rise-first_zero!=8) $fatal(1,"late reply");
+            $display("  delay: SCL rose at cycle %0d, data ready %0d cycles earlier",scl_rise,scl_rise-first_zero);
+
+            arm("corrupt");
+            transaction(low,high,0,0,0,8'h91,0,value);
+            check_done();
+            if(value !== 8'haf) $fatal(1,"XOR mask");
+            $display("  corrupt: 0x2a XOR 0x85 read as 0x%h",value);
+
+            arm("nack");
+            transaction(low,high,0,0,0,8'h91,1,value);
+            check_done();
+            if(!status[4]) $fatal(1,"missing NACK marker");
+            $display("  nack: no ACK on address 0x48");
+
+            arm("stuck");
+            address_phase(low,high,8'h91,nack);
+            if(nack !== 0) $fatal(1,"no ACK before stuck clock");
+            tick(low);
+            external_pins[0]=1;
+            repeat(1024) begin
+                tick(1);
+                if(bus[1:0] !== 2'b10 || oe !== 1) $fatal(1,"stuck clock released early");
+            end
+            command(5,0);
+            check_done();
+            if(bus[1:0] !== 3) $fatal(1,"host STOP failed to release SCL");
+            i2c_active=0;
+            $display("  stuck: SCL held for 1024 cycles, released by host STOP");
+
+            arm("normal");
+            transaction(low,high,0,0,0,8'h91,0,value);
+            check_done();
+            if(value !== 42 || scl_rise!=low) $fatal(1,"recovery");
+
+            arm("intermittent");
+            for(attempt=1;attempt<=201;attempt=attempt+1) begin
+                transaction(low,high,0,0,0,8'h91,attempt%100==0,value);
+                if(status[6:5] !== 2'b10 || (attempt%100!=0 && value !== 42))
+                    $fatal(1,"intermittent read %0d returned %h",attempt,value);
+            end
+            command(5,0);
+            check_done();
+            $display("  intermittent: only reads 100 and 200 of 201 NACKed");
+            arm("every3");
+            for(attempt=1;attempt<=7;attempt=attempt+1) begin
+                transaction(low,high,0,0,0,8'h93,1,value);
+                transaction(low,high,0,0,0,8'h91,attempt%3==0,value);
+                if(attempt%3!=0 && value !== 42) $fatal(1,"wrong periodic reply");
+            end
+            command(5,0);
+            check_done();
+
+            arm("setup");
+            transaction(low,high,0,0,0,8'h91,0,value);
+            check_done();
+            if(first_zero<=low || scl_rise-first_zero!=1 || value !== 42) $fatal(1,"setup time");
+            $display("  setup: SDA fell %0d ns before SCL rose",50*(scl_rise-first_zero));
         end
     endtask
 
@@ -285,13 +397,18 @@ module protocols;
     reg [39:0] hello="HELLO";
     initial begin
         if(!$value$plusargs("N=%d",n)) n=5;
+        tick(4);
+        rst_n=1;
+        faults(100,100);
+        faults(28,22);
+        $display("FAULT TESTS PASS");
+        if($test$plusargs("faults-only")) $finish;
         file=$fopen("vectors.hex","r");
         log_file=$fopen("trace.csv","w");
         captures=$fopen("captures.hex","w");
         if (!file || !log_file || !captures) $fatal(1,"file open");
         $fdisplay(log_file,"low,delay,broken,t,scl,sda,marker,sampled");
-        tick(4);
-        rst_n=1;
+        command(2,0);
         // Reject illegal opcode, out of range fetch, full program and stuck WAIT.
         word(1,16'hf000); command(4,0); tick(2);
         if(status[6:5] !== 1) $fatal(1,"illegal opcode");

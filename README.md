@@ -9,9 +9,12 @@ The 20 MHz sequencer runs one program at a time. Load a new program to switch be
 With Python 3.11 and Icarus Verilog (`iverilog` and `vvp`) on PATH, run from the repo root
 
 ```sh
+python tools/check.py --faults
 python tools/check.py
 python tools/check.py --full
 ```
+
+`--faults` runs just the [six I²C fault cases](docs/faults.md) at 100 and 400 kHz. Try this one first. On read 100 the sensor stops acknowledging its address. Read 101 succeeds without a reset or a new program.
 
 [Sensor firmware](examples/sensor.hp) acknowledges a read at address 0x48 and holds SCL low while preparing the first bit of 42. The simulated faulty controller samples at a fixed time. When it reads the released data pin too early it sees a 1 instead of a 0, changing 0x2A to 0xAA (170). The corrected controller waits for the clock to actually rise.
 

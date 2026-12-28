@@ -3,7 +3,8 @@ import argparse
 import csv
 import random
 import subprocess
-from hold import ROOT, assemble, examples, read_trace
+from faults import SCENARIOS, sensor
+from hold import ROOT, assemble, commands, examples, read_trace
 
 
 def check_captures(build):
@@ -32,7 +33,7 @@ def check_captures(build):
                   f"SDA valid {valid.cycle}, SCL rise {rise.cycle} (cycles after marker)")
 
 
-def check(full):
+def check(full, faults_only=False):
     build = ROOT / "build"
     build.mkdir(exist_ok=True)
     for name, src in examples():
@@ -41,17 +42,29 @@ def check(full):
     for path in (ROOT / "examples").glob("*.hp"):
         (build / path.with_suffix(".hex").name).write_text(
             "".join(f"{w:04x}\n" for w in assemble(path.read_text())))
+    assert sensor()["program"] == assemble((ROOT / "examples/sensor.hp").read_text())
+    cases = {name: sensor(name) for name in SCENARIOS}
+    cases["corrupt"] = sensor("corrupt", mask=0x85)
+    cases["every3"] = sensor("intermittent", every=3)
+    for name, settings in cases.items():
+        (build / f"{name}.bus").write_text(
+            "".join(f"{cmd << 4 | payload:02x}\n" for cmd, payload in commands(**settings)))
     n = 2500 if full else 5
     rng = random.Random(1531)
     (build / "vectors.hex").write_text("".join(
         f"{rng.randrange(256):02x} {rng.randrange(256):02x}\n" for _ in range(4*n+16)))
     subprocess.run(["iverilog", "-g2012", "-s", "protocols", "-o", "protocols.vvp",
                     "../src/project.v", "../test/protocols.sv"], cwd=build, check=True)
-    subprocess.run(["vvp", "protocols.vvp", f"+N={n}"], cwd=build, check=True)
-    check_captures(build)
+    option = "+faults-only" if faults_only else f"+N={n}"
+    subprocess.run(["vvp", "protocols.vvp", option], cwd=build, check=True)
+    if not faults_only:
+        check_captures(build)
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("--full", action="store_true")
-    check(cli.parse_args().full)
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--full", action="store_true")
+    mode.add_argument("--faults", action="store_true", help="only run the six I2C fault cases")
+    args = cli.parse_args()
+    check(args.full, args.faults)
