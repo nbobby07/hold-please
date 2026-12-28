@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hold Please · I²C waveform viewer</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#212527;--muted:#5e6668;--line:#d6d9d6;--accent:#ff8541;--dark:#161d23;--mono:Consolas,"Liberation Mono",monospace}
+body{margin:0;background:#f6f6f2;color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+button,input{font:inherit;color:inherit;accent-color:#e65c14}
+button{border:0;background:none;cursor:pointer;white-space:nowrap;font-weight:550}
+button:disabled{opacity:.38;cursor:default}
+button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid #e9742c;outline-offset:2px}
+header,main{max-width:1540px;margin:auto;padding:0 4.3vw}
+header,.row,.group,.tools,.bottom,.readbar{display:flex;align-items:center;gap:12px}
+header{height:76px;gap:16px}
+.brand{display:flex;align-items:center;gap:10px;font-size:21px;letter-spacing:-.9px;font-weight:720}
+.logo{display:flex;align-items:center;justify-content:center;background:#ff7837;border-radius:8px;width:34px;height:34px}
+.logo i{width:12px;height:13px;border:3px solid var(--ink);border-bottom:0;position:relative}
+.logo i:before,.logo i:after{content:"";width:7px;height:3px;position:absolute;bottom:0;background:var(--ink);left:-8px}
+.logo i:after{left:7px}
+.sub{border-left:1px solid #c9cdc9;padding-left:16px;color:var(--muted)}
+.source{margin-left:auto;font:13px var(--mono);color:var(--muted)}
+.outline{border:1px solid #c5c9c7;background:#fff;border-radius:6px;padding:8px 13px;font-size:14px}
+.outline:hover{border-color:#62696b}
+nav{display:flex;justify-content:space-between;border-block:1px solid var(--line)}
+nav button{color:var(--muted);padding:16px 4px;position:relative;font-size:14px}
+nav button span{font:12px var(--mono);margin-right:9px;color:#737b7e}
+nav button:hover,nav button[aria-pressed=true]{color:#111}
+nav button[aria-pressed=true]:after{content:"";position:absolute;inset:auto 0 -1px;height:3px;background:#eb621b}
+nav button[aria-pressed=true] span{color:#b4420a}
+.row{justify-content:space-between;margin:26px 0 22px;gap:22px}
+h1{font-size:clamp(27px,2.65vw,40px);letter-spacing:-.045em;line-height:1.2;margin:0 0 6px;font-weight:650}
+p{margin:0;color:var(--muted)}
+.group{border:1px solid var(--line);padding:3px;gap:1px;border-radius:8px;background:#ebede9}
+.group button{padding:7px 13px;font:14px var(--mono);border-radius:5px}
+.group button[aria-pressed=true]{background:var(--ink);color:white}
+.readbar{flex-wrap:wrap;margin-bottom:16px;font-size:14px}
+.readbar input{flex:1;min-width:100px}
+.readbar button{padding:5px 9px}
+[hidden]{display:none!important}
+.scope{background:var(--dark);border-radius:12px;overflow:hidden;box-shadow:0 3px 7px #15202811;color:#fff;--edge:#38414a;--gray:#b7c3cd}
+.tools,.bottom{padding:13px 20px;justify-content:space-between;flex-wrap:wrap;color:var(--gray);font-size:13px}
+.tools{border-bottom:1px solid var(--edge)}
+.tools label,.tools div,.bottom div{display:flex;align-items:center;gap:8px}
+.tools label{cursor:pointer;margin-right:auto}
+.tools input{height:15px;width:15px;margin:0;accent-color:var(--accent)}
+.tools b{font:600 14px var(--mono);color:#eff6fb;padding-right:16px;border-right:1px solid var(--edge)}
+.tools button,.bottom button{border:1px solid #48525b;padding:5px 11px;border-radius:5px;color:#f4f7fa;font-size:13px}
+.tools button:hover,.bottom button:hover{background:#364149}
+.tools .focus{color:#ffac78;border-color:#905434}
+.tools .zoom{font:19px/20px var(--mono);width:33px;padding:4px}
+#plot{display:block;width:100%;height:clamp(310px,38vh,420px);touch-action:pan-y;cursor:crosshair;outline-offset:-3px}
+svg text{font:12px var(--mono);fill:#b8c5d0}
+.bottom{border-top:1px solid var(--edge);padding-block:11px}
+#position{font:14px var(--mono);color:#ffa26a;min-width:170px}
+#pan{flex:1;min-width:80px;max-width:400px;accent-color:var(--accent)}
+.bottom button{padding:4px 9px;line-height:18px}
+h2{font-size:13px;font-weight:650;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:24px 0 10px}
+#events{display:flex;gap:0;border-block:1px solid var(--line)}
+#events button{text-align:left;flex:1;padding:15px 18px;white-space:normal;line-height:1.5}
+#events button+button{border-left:1px solid var(--line)}
+#events button:hover{background:#e9ebe6}
+#events small{display:block;font:13px var(--mono);color:#aa400b;margin-bottom:5px}
+#events button[aria-pressed=true]{background:#ffeadc}
+footer{display:flex;justify-content:space-between;margin:18px 0 30px;font-size:13px;color:var(--muted);gap:10px;flex-wrap:wrap}
+@media(max-width:1090px){
+ nav{display:grid;grid-template-columns:repeat(3,1fr)}
+ nav button{text-align:left;padding:10px 4px}
+ .tools{gap:10px}.tools b{border:none;padding:0}
+}
+@media(max-width:740px){
+ header,main{padding:0 14px}header{height:65px;gap:8px}.brand{font-size:19px}
+ .source{font-size:11px}.sub,.hint{display:none}
+ .outline{font-size:12px;padding:7px 9px}
+ nav{grid-template-columns:repeat(2,1fr)}nav button{font-size:13px}nav button span{margin-right:6px}
+ .row{flex-wrap:wrap;margin:19px 0 15px;gap:13px}.group button{padding:6px 12px}
+ .tools,.bottom{padding:10px 12px;gap:10px}.tools label{margin-left:auto;margin-right:0}
+ .tools div{width:100%;justify-content:space-between;gap:4px}
+ .tools button{padding-inline:8px}.tools b{font-size:12px}
+ #position{min-width:0;font-size:12px}.bottom div{gap:4px}.bottom button{padding:4px 7px}
+ #events{display:block}#events button{width:100%;display:flex;gap:18px;padding:11px;font-size:14px}
+ #events small{min-width:73px;margin:4px 0 0}#events button+button{border-left:0;border-top:1px solid var(--line)}
+ #plot{height:320px}.readbar input{order:3;min-width:100%}
+ .source{display:none}.outline{margin-left:auto}.readbar .outline{margin-left:0}
+ .hint.overlay{display:inline}.bottom #pan{order:3;flex-basis:100%;max-width:none}
+}
+</style>
+<header>
+  <div class="brand"><span class="logo" aria-hidden="true"><i></i></span>Hold Please</div>
+  <span class="sub">Waveform viewer</span>
+  <span class="source">RTL simulation</span>
+  <button class="outline" id="export">Export CSV ↓</button>
+</header>
+<main>
+  <nav aria-label="Fault scenarios"></nav>
+  <div class="row">
+    <div aria-live="polite"><h1></h1><p id="description"></p></div>
+    <div class="group" role="group" aria-label="I²C speed">
+      <button data-speed="100">100 kHz</button><button data-speed="400">400 kHz</button>
+    </div>
+  </div>
+  <div class="readbar" hidden>
+    <b id="attempt"></b>
+    <input id="read" type="range" min="1" max="201" value="100" aria-label="Read number">
+    <button class="outline" data-read="100">#100</button>
+    <button class="outline" data-read="200">#200</button>
+    <button class="outline" data-read="201">#201</button>
+  </div>
+  <section class="scope" aria-label="Bus timing">
+    <div class="tools">
+      <b>I²C · 0x48 · READ</b>
+      <label><input type="checkbox" id="compare"> Healthy overlay</label>
+      <div>
+        <button class="focus" id="focus">Focus event</button>
+        <button id="fit">Fit all</button>
+        <button class="zoom" id="less" aria-label="Zoom out">−</button>
+        <button class="zoom" id="more" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+    <svg id="plot" role="slider" tabindex="0" aria-label="Measurement cursor in cycles" aria-valuemin="0"></svg>
+    <div class="bottom">
+      <div>
+        <button id="prev" aria-label="Previous cycle">‹</button>
+        <button id="next" aria-label="Next cycle">›</button>
+        <output id="position"></output>
+      </div>
+      <input type="range" id="pan" min="0" aria-label="Pan timeline" hidden>
+      <span class="hint" id="hint">Drag the cursor or step with ← →</span>
+      <span>20 MHz · 50 ns/cycle</span>
+    </div>
+  </section>
+  <h2>Timing landmarks</h2>
+  <div id="events"></div>
+  <footer><span id="note"></span><span>Simulated bus pins · Time from start of capture</span></footer>
+</main>
+<script src="traces.js"></script>
+<script>
+const $ = (s) => document.querySelector(s)
+const plot = $('#plot')
+const cases = {
+  delay: 'Delayed response',
+  corrupt: 'Corrupted data',
+  nack: 'Missing ACK',
+  stuck: 'Stuck clock',
+  intermittent: 'Intermittent NACK',
+  setup: 'Setup violation',
+}
+const colors = ['#74d2fc', '#72e4ba', '#ffba68', '#c8a6ff']
+const labels = ['SCL', 'SDA', 'Hold SCL', 'Marker']
+const channels = [0, 1, 2, 4]
+const us = (t) => +(t / 20).toFixed(2) + ' µs'
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
+const high = (v, bit) => (v >> bit) & 1
+const waveform = (name) =>
+  captures.waves[captures.runs[speed][name][name === 'intermittent' ? +$('#read').value - 1 : 0]]
+const level = (wave, t) => wave.edges.findLast(([x]) => x <= t)[1]
+let name = 'delay',
+  speed = 100,
+  wave,
+  healthy,
+  events,
+  band,
+  blocks,
+  cursor,
+  left,
+  span,
+  axis,
+  width
+
+function select() {
+  wave = waveform(name)
+  healthy = waveform('normal')
+  const { edges, end } = wave
+  const rises = edges.filter(([t, v], i) => i && v & 1 && !(edges[i - 1][1] & 1))
+  const ack = rises[8][0],
+    nack = high(rises[8][1], 1)
+  const last = edges.find(([t, v]) => t > ack && !(v & 1))[0]
+  const start = edges.find(([t, v]) => !(v & 2))[0]
+  const selectRead = name === 'intermittent'
+  const noData = nack || name === 'stuck'
+  const byte = noData
+    ? null
+    : rises
+        .slice(9, 17)
+        .map(([, v]) => high(v, 1))
+        .join('')
+  const mark = edges.find(([t, v]) => v & 16)?.[0]
+  const bits = noData ? [] : rises.slice(9, 17).map(([t], i) => [t, byte[i]])
+  const ackStart = edges.find(([t, v]) => t > rises[7][0] && !(v & 1))[0]
+  blocks = [
+    [start, ackStart, '0x48  READ'],
+    [ackStart, last, nack ? 'NACK' : 'ACK'],
+  ]
+  if (byte) {
+    const falls = edges.filter(([t, v], i) => t >= last && !(v & 1) && edges[i - 1][1] & 1)
+    bits.forEach(([, bit], i) => blocks.push([falls[i][0], falls[i + 1][0], bit]))
+    blocks.push([falls[8][0], falls[9][0], 'NACK'])
+  }
+  let description, note
+  if (name === 'delay' || name === 'setup' || name === 'stuck') {
+    const request = edges.find(([t, v]) => t > last && v & 32)[0]
+    const release = rises[9][0]
+    const valid = edges.find(([t, v]) => t > request && !(v & 2))?.[0]
+    if (name === 'stuck') {
+      band = [request, release]
+      description = 'The target keeps SCL low until the host stops the program. No data byte follows.'
+      events = [
+        [mark, 'Clock held low'],
+        [request, 'Controller releases SCL'],
+        [release, 'Host STOP releases the bus'],
+      ]
+      note = 'The controller waits 1,024 cycles before sending STOP over the host interface.'
+    } else if (name === 'setup') {
+      band = [valid, release]
+      description =
+        'SDA changes just ' +
+        (release - valid) * 50 +
+        ' ns before the clock rises. This read still returns 42.'
+      events = [
+        [request, 'Controller releases SCL'],
+        [valid, 'Data becomes valid'],
+        [release, 'SCL rises too soon'],
+      ]
+      note =
+        'Minimum setup at ' +
+        speed +
+        ' kHz is ' +
+        (speed === 100 ? 250 : 100) +
+        ' ns. Focus the event to see the one-cycle gap.'
+    } else {
+      band = [request, release]
+      description =
+        'The sensor holds SCL low for an extra ' +
+        us(release - request) +
+        '. The controller waits for the rising edge and reads 42.'
+      events = [
+        [request, 'Controller releases SCL'],
+        [valid, 'First data bit settles'],
+        [release, 'Sensor releases SCL'],
+      ]
+      note =
+        'The extra hold lasts ' +
+        (release - request) +
+        ' cycles. The sensor sets up its first bit ' +
+        (release - valid) * 50 +
+        ' ns before SCL rises.'
+    }
+  } else if (name === 'corrupt') {
+    const changed = bits.flatMap(([t, b], i) =>
+      b !== '00101010'[i] ? [[t, 'Bit ' + (7 - i) + ' changed to ' + b]] : [],
+    )
+    band = [last, blocks[9][1]]
+    events = changed
+    description =
+      'The sensor flips three bits with mask 0x85. The controller reads 0x' +
+      parseInt(byte, 2).toString(16).toUpperCase() +
+      ' instead of 0x2A.'
+    note = 'The clock timing is unchanged. Turn on the healthy overlay to compare the data bits.'
+  } else {
+    band = [ackStart, last]
+    events = [
+      [start, 'Controller starts read'],
+      [ack, nack ? 'SDA stays high at ACK' : 'Target acknowledges'],
+      [last, nack ? 'Address rejected' : 'Data transfer begins'],
+    ]
+    description = selectRead
+      ? 'Read ' +
+        $('#read').value +
+        (nack ? ' gets no acknowledgment.' : ' returns 42.') +
+        ' The sensor skips every hundredth read.'
+      : 'SDA stays high on the ninth clock. The controller ends the read without receiving a byte.'
+    note = selectRead
+      ? 'Only reads 100 and 200 fail in this run of 201 reads.'
+      : 'The target recognizes 0x48 but leaves SDA released during the ACK bit.'
+  }
+  $('h1').textContent = cases[name]
+  $('#description').textContent = description
+  $('#note').textContent = note
+  $('.readbar').hidden = !selectRead
+  $('#attempt').textContent = 'Read ' + $('#read').value + ' / 201'
+  document
+    .querySelectorAll('[data-name]')
+    .forEach((b) => b.setAttribute('aria-pressed', b.dataset.name === name))
+  document
+    .querySelectorAll('[data-speed]')
+    .forEach((b) => b.setAttribute('aria-pressed', +b.dataset.speed === speed))
+  $('#events').replaceChildren(
+    ...events.map(([t, label]) => {
+      const b = document.createElement('button')
+      b.innerHTML = '<small>' + us(t) + '</small>' + label
+      b.onclick = () => move(t)
+      return b
+    }),
+  )
+  cursor =
+    name === 'corrupt'
+      ? events[0][0]
+      : name === 'stuck'
+        ? events[1][0]
+        : Math.floor((band[0] + band[1]) / 2)
+  fit()
+}
+
+function fit() {
+  left = 0
+  span = wave.end
+  draw()
+}
+function windowAt(t, n) {
+  span = clamp(Math.round(n), 8, wave.end)
+  left = clamp(Math.round(t - span / 2), 0, wave.end - span)
+  cursor = clamp(cursor, left, left + span - 1)
+  draw()
+}
+function move(t) {
+  cursor = clamp(Math.round(t), 0, wave.end - 1)
+  if (cursor < left || cursor >= left + span) windowAt(cursor, span)
+  else draw()
+}
+
+function draw() {
+  const w = plot.clientWidth,
+    h = plot.clientHeight
+  if (!w) return
+  axis = w < 600 ? 90 : 140
+  width = w - axis - 15
+  const x = (t) => axis + (width * (t - left)) / span
+  const right = left + span
+  const v = level(wave, cursor)
+  const cx = x(cursor)
+  const bubble = clamp(cx - 41, axis, w - 84)
+  const row = (h - 80) / channels.length
+  const text = (px, py, s, fill, anchor = 'start', size = 12) =>
+    '<text x="' +
+    px +
+    '" y="' +
+    py +
+    '" text-anchor="' +
+    anchor +
+    '" style="fill:' +
+    fill +
+    ';font-size:' +
+    size +
+    'px">' +
+    s +
+    '</text>'
+  const line = (px, py, x2, y2, c) =>
+    '<path d="M' + px + ' ' + py + 'L' + x2 + ' ' + y2 + '" stroke="' + c + '"/>'
+  const rect = (px, py, ww, hh, c) =>
+    '<rect x="' + px + '" y="' + py + '" width="' + ww + '" height="' + hh + '" fill="' + c + '"/>'
+  let svg =
+    '<defs><clipPath id="clip"><rect x="' +
+    axis +
+    '" width="' +
+    width +
+    '" height="' +
+    h +
+    '"/></clipPath></defs>'
+  svg += rect(0, 0, axis - 1, h, '#1c242c') + text(16, 25, 'TIME', '#9cabb7')
+  svg += '<g clip-path="url(#clip)">'
+  const step = [1, 2, 4, 10, 20, 40, 100, 200, 400, 1000, 2000, 4000].find(
+    (t) => (width * t) / span >= 74,
+  )
+  for (let t = Math.floor(left / step) * step; t < right; t += step) {
+    svg += line(x(t), 33, x(t), h, '#313c46')
+    for (let i = 1; i < 5; i++)
+      svg += line(x(t + (step * i) / 5), 33, x(t + (step * i) / 5), 39, '#53606b')
+    if (x(t) >= axis && x(t) + 68 < w && (x(t) + 68 < bubble || x(t) > bubble + 85))
+      svg += text(x(t) + 4, 25, us(t), '#a5b3be')
+  }
+  svg += rect(x(band[0]), 36, Math.max(2, x(band[1]) - x(band[0])), h - 36, '#ff89251e')
+  for (const t of band) svg += line(x(t), 36, x(t), h, '#ff9b5259')
+  for (const [a, b, label] of blocks) {
+    const l = x(Math.max(a, left)),
+      r = x(Math.min(right, b))
+    if (r - l < 2) continue
+    const active = cursor >= a && cursor < b
+    svg += rect(l + 1, 44, r - l - 2, 23, active ? '#925033' : '#2c3944')
+    if (r - l > label.length * 7 + 7) svg += text((l + r) / 2, 60, label, '#f6f4ec', 'middle')
+  }
+  svg += '</g>' + text(16, 60, 'I²C', '#bdcbd6')
+  const values = []
+  channels.forEach((bit, i) => {
+    const y = 76 + row * i,
+      c = colors[i]
+    const at = (state) => y + row * (high(state, bit) ? 0.22 : 0.78)
+    values.push(labels[i] + ' ' + high(v, bit))
+    svg +=
+      line(0, y, w, y, '#ffffff0c') +
+      text(16, y + row / 2 + 4, labels[i], c, 'start', axis === 90 ? 11 : 14)
+    svg += text(axis - 13, y + row / 2 + 4, high(v, bit), c, 'end')
+    function trace(data, ref) {
+      const end = Math.min(data.end, right)
+      if (end <= left) return ''
+      let prev = level(data, left),
+        path = 'M' + axis + ' ' + at(prev)
+      for (const [t, state] of data.edges) {
+        if (t > left && t < end && high(state, bit) !== high(prev, bit)) {
+          path += 'H' + x(t) + 'V' + at(state)
+          prev = state
+        }
+      }
+      return (
+        '<path fill="none" d="' +
+        path +
+        'H' +
+        x(end) +
+        '" stroke="' +
+        (ref ? '#f6f6ef' : c) +
+        '" stroke-width="' +
+        (ref ? 1.5 : 2.2) +
+        '" ' +
+        (ref ? 'stroke-dasharray="5 4" opacity=".7"' : '') +
+        '/>'
+      )
+    }
+    if ($('#compare').checked) svg += trace(healthy, true)
+    svg += trace(wave, false)
+    svg += '<circle cx="' + x(cursor) + '" cy="' + at(v) + '" r="4" stroke="#151b21" fill="' + c + '"/>'
+  })
+  svg += line(cx, 32, cx, h, '#ff9c58')
+  svg += rect(bubble, 5, 82, 27, '#ff9959') + text(bubble + 41, 23, us(cursor), '#111920', 'middle', 13)
+  plot.innerHTML = svg
+  plot.setAttribute('aria-valuemax', wave.end - 1)
+  plot.setAttribute('aria-valuenow', cursor)
+  plot.setAttribute('aria-valuetext', us(cursor) + ', ' + values.join(', '))
+  $('#position').textContent = 'Cycle ' + cursor + ' · ' + us(cursor)
+  $('#prev').disabled = cursor === 0
+  $('#next').disabled = cursor === wave.end - 1
+  $('#less').disabled = span === wave.end
+  $('#more').disabled = span <= 8
+  $('#pan').hidden = span === wave.end
+  $('#pan').max = wave.end - span
+  $('#pan').value = left
+  $('#hint').textContent = $('#compare').checked
+    ? 'Dashed lines show a healthy read'
+    : 'Drag the cursor or step with ← →'
+  $('#hint').classList.toggle('overlay', $('#compare').checked)
+  Array.from($('#events').children).forEach((b, i) =>
+    b.setAttribute('aria-pressed', cursor === events[i][0]),
+  )
+}
+for (const [i, [id, title]] of Object.entries(cases).entries()) {
+  const b = document.createElement('button')
+  b.innerHTML = '<span>0' + (i + 1) + '</span> ' + title
+  b.dataset.name = id
+  b.onclick = () => {
+    name = id
+    select()
+  }
+  $('nav').append(b)
+}
+document.querySelectorAll('[data-speed]').forEach(
+  (b) =>
+    (b.onclick = () => {
+      speed = +b.dataset.speed
+      select()
+    }),
+)
+document.querySelectorAll('[data-read]').forEach(
+  (b) =>
+    (b.onclick = () => {
+      $('#read').value = b.dataset.read
+      select()
+    }),
+)
+$('#read').oninput = select
+$('#compare').onchange = draw
+$('#fit').onclick = fit
+$('#focus').onclick = () => {
+  cursor = Math.floor((band[0] + band[1]) / 2)
+  windowAt(cursor, Math.max(14, (band[1] - band[0]) * (name === 'stuck' ? 1.15 : 1.65)))
+}
+$('#more').onclick = () => windowAt(cursor, span / 2)
+$('#less').onclick = () => windowAt(cursor, span * 2)
+$('#prev').onclick = () => move(cursor - 1)
+$('#next').onclick = () => move(cursor + 1)
+$('#pan').oninput = (e) => {
+  const t = +e.target.value
+  cursor += t - left
+  left = t
+  draw()
+}
+plot.onkeydown = (e) => {
+  const step = e.shiftKey ? 10 : 1
+  const target = {
+    ArrowRight: cursor + step,
+    ArrowUp: cursor + step,
+    ArrowLeft: cursor - step,
+    ArrowDown: cursor - step,
+    Home: 0,
+    End: wave.end - 1,
+  }[e.key]
+  if (target !== undefined) {
+    e.preventDefault()
+    move(target)
+  }
+}
+function scrub(e) {
+  const offset = e.clientX - plot.getBoundingClientRect().left - axis
+  move(clamp(left + Math.round((offset * span) / width), left, left + span - 1))
+}
+plot.onpointerdown = (e) => {
+  plot.setPointerCapture(e.pointerId)
+  plot.focus({ preventScroll: true })
+  scrub(e)
+}
+plot.onpointermove = (e) => {
+  if (plot.hasPointerCapture(e.pointerId)) scrub(e)
+}
+$('#export').onclick = () => {
+  const rows = ['cycle,time_ns,scl,sda,scl_drive_low,sda_drive_low,marker,controller_scl_released']
+  for (const [t, v] of wave.edges)
+    rows.push([t, t * 50, ...[0, 1, 2, 3, 4, 5].map((bit) => high(v, bit))].join(','))
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([rows.join('\n') + '\n'], { type: 'text/csv' }))
+  link.download =
+    name + '-' + speed + 'kHz' + (name === 'intermittent' ? '-' + $('#read').value : '') + '.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+select()
+new ResizeObserver(draw).observe(plot)
+</script>
+</html>

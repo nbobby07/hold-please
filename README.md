@@ -4,6 +4,16 @@ A programmable chip for reproducing protocol timing bugs, built for the [Jane St
 
 The 20 MHz sequencer runs one program at a time. Load a new program to switch between UART, SPI and an I²C target. [Datasheet](docs/info.md) · [Hardware](src/project.v) · [Baseline layout and precheck](https://github.com/nbobby07/hold-please/actions/runs/50232416446)
 
+## Explore the waveforms
+
+Open [viewer/index.html](viewer/index.html) in a browser from a local checkout. The captures ship with the viewer. No server or simulator is needed to look around.
+
+Try **Setup violation → Focus event**. The data line falls one 50 ns cycle before the clock rises. Step through with the arrow keys, or click a timestamp below the plot. **Healthy overlay** draws a normal read at the same bus speed in dashed lines.
+
+In **Intermittent NACK**, use the read slider to move from 99 to 100 to 101. Watch the ninth clock. Only the middle transaction leaves SDA high on that edge.
+
+**Export CSV** saves all transitions in the selected read, including those outside the zoom window. The viewer uses the simulated pins over the whole transaction. The chip's own recorder sees at most 32 events after its trigger.
+
 ## Reproduce a bad sensor reading
 
 With Python 3.11 and Icarus Verilog (`iverilog` and `vvp`) on PATH, run from the repo root

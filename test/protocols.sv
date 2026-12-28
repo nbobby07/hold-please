@@ -192,12 +192,35 @@ module protocols;
         end
     endtask
     reg i2c_active=0;
+    // Sample between controller updates. Keep full bus history here,
+    // independent of the chip's 32-event recorder.
+    integer waves, wave_start;
+    string wave_name;
+    reg recording=0;
+    wire [5:0] levels={external_pins[0],status[4],oe[1:0],bus[1:0]};
+    reg [5:0] previous;
+    always @(posedge clk) begin
+        if(recording && (cycle==wave_start || levels!==previous))
+            $fdisplay(waves,"%0d %0d",cycle-wave_start,levels);
+        previous <= levels;
+    end
+    task automatic finish_wave;
+        begin
+            if(recording) $fdisplay(waves,"end %0d",cycle-wave_start);
+            recording=0;
+        end
+    endtask
     always @(negedge clk)
         if(i2c_active && (oe & data) !== 0) $fatal(1,"active high on I2C");
     task automatic address_phase(input integer low, high, input [7:0] address, output reg nack);
         integer i;
         begin
             i2c_active=1;
+            if(wave_name!="" && wave_name!="every3") begin
+                wave_start=cycle;
+                recording=1;
+                $fdisplay(waves,"%s %0d",wave_name,20000/(low+high));
+            end
             tick(high);
             external_pins[1]=0;
             tick(high);
@@ -231,6 +254,7 @@ module protocols;
             external_pins[1]=1;
             tick(high);
             if(bus[1:0] !== 3) $fatal(1,"bus not released after STOP");
+            finish_wave();
             i2c_active=0;
         end
     endtask
@@ -311,6 +335,7 @@ module protocols;
         integer stream;
         reg [6:0] op;
         begin
+            wave_name=name;
             stream=$fopen({name,".bus"},"r");
             if(!stream) $fatal(1,"no command stream for %s",name);
             while($fscanf(stream,"%h",op)==1) begin
@@ -358,6 +383,8 @@ module protocols;
             command(5,0);
             check_done();
             if(bus[1:0] !== 3) $fatal(1,"host STOP failed to release SCL");
+            tick(high);
+            finish_wave();
             i2c_active=0;
             $display("  stuck: SCL held for 1024 cycles, released by host STOP");
 
@@ -399,8 +426,12 @@ module protocols;
         if(!$value$plusargs("N=%d",n)) n=5;
         tick(4);
         rst_n=1;
+        waves=$fopen("waves.txt","w");
+        if(!waves) $fatal(1,"cannot open waves.txt");
         faults(100,100);
         faults(28,22);
+        wave_name="";
+        $fclose(waves);
         $display("FAULT TESTS PASS");
         if($test$plusargs("faults-only")) $finish;
         file=$fopen("vectors.hex","r");

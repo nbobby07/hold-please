@@ -1,6 +1,7 @@
 """Run a black-box Verilog regression on the assembled example programs."""
 import argparse
 import csv
+import json
 import random
 import subprocess
 from faults import SCENARIOS, sensor
@@ -33,7 +34,50 @@ def check_captures(build):
                   f"SDA valid {valid.cycle}, SCL rise {rise.cycle} (cycles after marker)")
 
 
-def check(full, faults_only=False):
+def build_viewer(build, update):
+    viewer = ROOT / "viewer"
+    runs = {speed: {name: [] for name in SCENARIOS} for speed in (100, 400)}
+    # Most of the 201 reads are identical. Keep the read order and store each
+    # distinct waveform once, including marker changes after the first NACK.
+    waves = []
+    for line in (build / "waves.txt").read_text().splitlines():
+        key, value = line.split()
+        if key in SCENARIOS:
+            reads = runs[int(value)][key]
+            edges = []
+        elif key == "end":
+            assert edges[0][0] == 0 and edges[-1][0] < int(value)
+            assert all(a[0] < b[0] for a, b in zip(edges, edges[1:]))
+            wave = dict(end=int(value), edges=edges)
+            if wave not in waves:
+                waves.append(wave)
+            reads.append(waves.index(wave))
+        else:
+            edges.append([int(key), int(value)])
+    for cases in runs.values():
+        for name, reads in cases.items():
+            assert len(reads) == (201 if name == "intermittent" else 1)
+            for number, index in enumerate(reads, 1):
+                edges = waves[index]["edges"]
+                bits = [b >> 1 & 1 for (_, a), (_, b) in zip(edges, edges[1:])
+                        if not a & 1 and b & 1]
+                nack = name == "nack" or (name == "intermittent" and number % 100 == 0)
+                assert bits[8] == nack
+                if not nack and name != "stuck":
+                    assert bits[9:17] == list(map(int, "10101111" if name == "corrupt" else "00101010"))
+    data = "const captures = " + json.dumps(dict(runs=runs, waves=waves), separators=(",", ":")) + ";\n"
+    fixture = viewer / "traces.js"
+    if update:
+        fixture.write_text(data, encoding="utf-8", newline="\n")
+    elif fixture.read_text(encoding="utf-8") != data:
+        raise ValueError("viewer traces changed, run python tools/check.py --faults --update-viewer")
+    page = (viewer / "index.html").read_text(encoding="utf-8")
+    html = page.replace('<script src="traces.js"></script>', f"<script>{data}</script>")
+    assert html != page
+    (build / "hold-please.html").write_text(html, encoding="utf-8")
+
+
+def check(full, faults_only=False, update=False):
     build = ROOT / "build"
     build.mkdir(exist_ok=True)
     for name, src in examples():
@@ -57,6 +101,7 @@ def check(full, faults_only=False):
                     "../src/project.v", "../test/protocols.sv"], cwd=build, check=True)
     option = "+faults-only" if faults_only else f"+N={n}"
     subprocess.run(["vvp", "protocols.vvp", option], cwd=build, check=True)
+    build_viewer(build, update)
     if not faults_only:
         check_captures(build)
 
@@ -66,5 +111,6 @@ if __name__ == "__main__":
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--full", action="store_true")
     mode.add_argument("--faults", action="store_true", help="only run the six I2C fault cases")
+    cli.add_argument("--update-viewer", action="store_true", help="replace the bundled simulation traces")
     args = cli.parse_args()
-    check(args.full, args.faults)
+    check(args.full, args.faults, args.update_viewer)

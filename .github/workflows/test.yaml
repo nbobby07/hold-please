@@ -49,3 +49,4 @@ jobs:
             test/output/*
             build/trace.csv
             build/recorder.csv
+            build/hold-please.html

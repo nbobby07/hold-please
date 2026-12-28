@@ -1,5 +1,13 @@
 # Hold Please verification
 
+### Waveform captures
+
+`python tools/check.py --faults` records pin changes in `build/waves.txt` and checks them against [the bundled captures](../viewer/traces.js). Both bus speeds include a healthy read, five single faults and all 201 reads in the intermittent test. Time starts when the controller begins the address phase. Each transition packs SCL, SDA, the two target drive enables, the program marker and the controller's SCL release signal into bits 0 through 5.
+
+If a firmware change intentionally alters timing, inspect the captures and run `python tools/check.py --faults --update-viewer`. Commit the refreshed traces with the change. Every successful run writes a standalone `build/hold-please.html` for sharing. GitHub Actions includes it in the test results.
+
+### Protocol tests
+
 Run `python tools/check.py --full` from the repository root with Python 3.11 and Icarus Verilog installed. This assembles each example and runs [protocols.sv](protocols.sv) against the RTL. The bench uses only the public pins. It also checks illegal instructions, bad jumps, program overflow, a stuck wait, wrong addresses and writes to the read-only sensor.
 
 For each speed, the I²C bench sweeps both controllers, finds the first error, then replays that setting with a marker trigger. The controller drives pin 2 low for one cycle at the sample. The Python decoder reads the captured nibbles, checks the order of sample, data and clock events, and writes `build/recorder.csv`. It fails if the trace was truncated. The [host interface](../docs/info.md#trace-readback) describes the format.
